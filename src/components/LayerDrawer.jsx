@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   GripVertical, Lock, Unlock, SquarePen,
   Eye, EyeOff, Trash2, X, Layers,
-  CheckSquare, Square, ArrowUp, ArrowDown, Check
+  CheckSquare, Square, ArrowUp, ArrowDown, Check, Copy
 } from 'lucide-react';
 import { renderShapeSVG } from './CanvasArea';
 
@@ -34,6 +34,7 @@ export default function LayerDrawer({
   onSelectLayer,
   onUpdateLayer,
   onEditText,
+  onDuplicateLayer,
   onDeleteLayer,
   onReorderLayers,
   onMergeLayers,
@@ -44,17 +45,25 @@ export default function LayerDrawer({
   const [multiMode, setMultiMode] = useState(false);
   const [multiIds, setMultiIds] = useState([]);
   const [merging, setMerging] = useState(false);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameText, setRenameText] = useState('');
+  const [dragState, setDragState] = useState(null);
+  const dragRef = useRef(null);
 
   useEffect(() => {
     if (!open) {
       setMultiMode(false);
       setMultiIds([]);
       setMerging(false);
+      setRenamingId(null);
+      setDragState(null);
+      dragRef.current = null;
     }
   }, [open]);
 
   if (!open) return null;
 
+  const displayLayers = [...layers].reverse();
   const validMultiIds = multiIds.filter((id) => layers.some((l) => l.id === id));
   const selectedTargets = layers.filter((l) => validMultiIds.includes(l.id));
   const allLocked = selectedTargets.length > 0 && selectedTargets.every((l) => l.locked);
@@ -102,6 +111,55 @@ export default function LayerDrawer({
     }
   };
 
+  const handleGripDown = (e, id, dispIdx) => {
+    if (multiMode || renamingId) return;
+    e.stopPropagation();
+    const cardEl = e.currentTarget.closest('.px-layer-card');
+    const stepH = cardEl ? cardEl.getBoundingClientRect().height + 8 : 66;
+    const info = {
+      id,
+      startY: e.clientY,
+      origIdx: dispIdx,
+      targetIdx: dispIdx,
+      stepH,
+      offsetY: 0
+    };
+    dragRef.current = info;
+    setDragState(info);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleGripMove = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dy = e.clientY - d.startY;
+    const shift = Math.round(dy / d.stepH);
+    const nextIdx = Math.max(0, Math.min(displayLayers.length - 1, d.origIdx + shift));
+    const next = { ...d, offsetY: dy, targetIdx: nextIdx };
+    dragRef.current = next;
+    setDragState(next);
+  };
+
+  const handleGripUp = () => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    setDragState(null);
+    if (!d || d.targetIdx === d.origIdx) return;
+
+    const reorderedDisplay = [...displayLayers];
+    const [moved] = reorderedDisplay.splice(d.origIdx, 1);
+    reorderedDisplay.splice(d.targetIdx, 0, moved);
+    onReorderLayers(reorderedDisplay.reverse());
+  };
+
+  const commitRename = (id) => {
+    const trimmed = renameText.trim();
+    if (trimmed) {
+      onUpdateLayer(id, { label: trimmed });
+    }
+    setRenamingId(null);
+  };
+
   return (
     <div className="layer-drawer-backdrop" onClick={onClose}>
       <div className="layer-drawer" onClick={(e) => e.stopPropagation()}>
@@ -109,7 +167,7 @@ export default function LayerDrawer({
           <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
             <Layers size={16} color="#38bdf8" />
             <span>
-              {multiMode ? `সিলেক্ট (${validMultiIds.length}/${layers.length})` : `Layers (${layers.length})`}
+              {multiMode ? `Select (${validMultiIds.length}/${layers.length})` : `Layers (${layers.length})`}
             </span>
           </span>
 
@@ -120,7 +178,7 @@ export default function LayerDrawer({
                 style={{ padding: '2px 8px', fontSize: 10 }}
                 onClick={toggleSelectAll}
               >
-                {validMultiIds.length === layers.length ? 'বাদ দিন' : 'সবগুলো'}
+                {validMultiIds.length === layers.length ? 'Clear' : 'All'}
               </button>
             )}
             <button className="layer-close-btn" onClick={onClose}>
@@ -130,7 +188,7 @@ export default function LayerDrawer({
         </div>
 
         <div className="layer-list-container">
-          {[...layers].reverse().map((l) => {
+          {displayLayers.map((l, dispIdx) => {
             const isSelected = multiMode ? validMultiIds.includes(l.id) : l.id === selectedId;
             const isHidden = l.visible === false;
             const layerTitle =
@@ -140,22 +198,53 @@ export default function LayerDrawer({
                 ? (l.label || `Shape • ${l.shapeId}`)
                 : l.label || (l.type === 'sticker' ? 'Sticker' : 'Photo Layer');
 
+            let dragShiftY = 0;
+            const isDraggingThis = dragState && dragState.id === l.id;
+            if (dragState) {
+              if (isDraggingThis) {
+                dragShiftY = dragState.offsetY;
+              } else if (dragState.origIdx < dragState.targetIdx && dispIdx > dragState.origIdx && dispIdx <= dragState.targetIdx) {
+                dragShiftY = -dragState.stepH;
+              } else if (dragState.origIdx > dragState.targetIdx && dispIdx >= dragState.targetIdx && dispIdx < dragState.origIdx) {
+                dragShiftY = dragState.stepH;
+              }
+            }
+
             return (
               <div
                 key={l.id}
                 className={`px-layer-card ${isSelected ? 'active' : ''}`}
-                style={{ opacity: isHidden ? 0.5 : 1 }}
+                style={{
+                  opacity: isHidden ? 0.5 : 1,
+                  transform: dragShiftY ? `translateY(${dragShiftY}px)${isDraggingThis ? ' scale(1.02)' : ''}` : undefined,
+                  transition: isDraggingThis ? 'none' : 'transform 0.14s ease',
+                  zIndex: isDraggingThis ? 20 : 1,
+                  position: 'relative',
+                  boxShadow: isDraggingThis ? '0 10px 24px rgba(0,0,0,0.65)' : undefined
+                }}
                 onClick={multiMode ? () => toggleMultiId(l.id) : undefined}
               >
                 <div
                   className="px-layer-left"
                   onClick={(e) => {
-                    if (multiMode) return;
+                    if (multiMode || renamingId === l.id) return;
                     e.stopPropagation();
                     if (!l.locked) onSelectLayer(l.id);
                   }}
                 >
-                  <span className="px-drag-grip" style={{ color: multiMode && isSelected ? '#38bdf8' : '#64748b' }}>
+                  <span
+                    className="px-drag-grip"
+                    onPointerDown={(e) => handleGripDown(e, l.id, dispIdx)}
+                    onPointerMove={handleGripMove}
+                    onPointerUp={handleGripUp}
+                    onPointerCancel={handleGripUp}
+                    style={{
+                      color: multiMode && isSelected ? '#38bdf8' : isDraggingThis ? '#38bdf8' : '#64748b',
+                      touchAction: multiMode ? 'auto' : 'none',
+                      cursor: multiMode ? 'pointer' : 'grab',
+                      padding: '4px 2px'
+                    }}
+                  >
                     {multiMode ? (
                       isSelected ? <CheckSquare size={16} /> : <Square size={16} />
                     ) : (
@@ -177,7 +266,17 @@ export default function LayerDrawer({
                         padding: 3
                       }}
                     >
-                      {renderShapeSVG(l.shapeId, l.color || '#e2e8f0', 0.95, null, 0, l.customShape)}
+                      {renderShapeSVG(
+                        l.shapeId,
+                        l.color || '#e2e8f0',
+                        0.95,
+                        l.strokeEnabled ? (l.strokeColor || '#ffffff') : null,
+                        l.strokeEnabled ? 2 : 0,
+                        l.customShape,
+                        `ld_${l.id}`,
+                        Boolean(l.strokeDash),
+                        Boolean(l.shapeFillOff)
+                      )}
                     </span>
                   )}
 
@@ -196,7 +295,41 @@ export default function LayerDrawer({
                     />
                   )}
 
-                  <span className="px-layer-title">{layerTitle}</span>
+                  {renamingId === l.id ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }} onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={renameText}
+                        onChange={(e) => setRenameText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitRename(l.id);
+                          if (e.key === 'Escape') setRenamingId(null);
+                        }}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          background: '#0f172a',
+                          border: '1px solid #38bdf8',
+                          borderRadius: 6,
+                          color: '#f8fafc',
+                          fontSize: 11,
+                          padding: '3px 6px',
+                          outline: 'none'
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="px-grid-btn"
+                        style={{ width: 22, height: 22, color: '#38bdf8' }}
+                        onClick={() => commitRename(l.id)}
+                      >
+                        <Check size={13} />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="px-layer-title">{layerTitle}</span>
+                  )}
                 </div>
 
                 {!multiMode && (
@@ -212,9 +345,14 @@ export default function LayerDrawer({
                       className="px-grid-btn"
                       onClick={() => {
                         onSelectLayer(l.id);
-                        if (l.type === 'text') onEditText(l);
+                        if (l.type === 'text') {
+                          onEditText(l);
+                        } else {
+                          setRenamingId(l.id);
+                          setRenameText(layerTitle);
+                        }
                       }}
-                      title="Edit"
+                      title={l.type === 'text' ? 'Edit' : 'Rename'}
                     >
                       <SquarePen size={14} />
                     </button>
@@ -240,7 +378,7 @@ export default function LayerDrawer({
 
           {layers.length === 0 && (
             <div style={{ textAlign: 'center', color: '#64748b', fontSize: 12, marginTop: 40 }}>
-              কোনো লেয়ার পাওয়া যায়নি
+              No layers found
             </div>
           )}
         </div>
@@ -252,7 +390,7 @@ export default function LayerDrawer({
               disabled={!selectedId}
               style={{ opacity: selectedId ? 1 : 0.4 }}
               onClick={() => handleMove('up')}
-              title="উপরে তুলুন"
+              title="Move Up"
             >
               <ArrowUp size={16} />
             </button>
@@ -262,9 +400,19 @@ export default function LayerDrawer({
               disabled={!selectedId}
               style={{ opacity: selectedId ? 1 : 0.4 }}
               onClick={() => handleMove('down')}
-              title="নিচে নামান"
+              title="Move Down"
             >
               <ArrowDown size={16} />
+            </button>
+
+            <button
+              className="footer-tool-btn"
+              disabled={!selectedId}
+              style={{ opacity: selectedId ? 1 : 0.4 }}
+              onClick={() => selectedId && onDuplicateLayer?.(selectedId)}
+              title="Duplicate"
+            >
+              <Copy size={15} />
             </button>
 
             <button
@@ -275,12 +423,12 @@ export default function LayerDrawer({
                 setMultiIds(selectedId ? [selectedId] : []);
                 setMultiMode(true);
               }}
-              title="একাধিক লেয়ার সিলেক্ট করুন"
+              title="Multi Select"
             >
               <CheckSquare size={16} />
             </button>
 
-            <button className="footer-tool-btn" onClick={onClose} title="বন্ধ করুন">
+            <button className="footer-tool-btn" onClick={onClose} title="Done">
               <Check size={16} />
             </button>
           </div>
@@ -291,7 +439,7 @@ export default function LayerDrawer({
               style={{ opacity: validMultiIds.length >= 2 && !merging ? 1 : 0.4 }}
               disabled={validMultiIds.length < 2 || merging}
               onClick={handleRunMerge}
-              title="সিলেক্ট করা লেয়ারগুলোকে ১টি লেয়ার বানান (Merge)"
+              title="Merge Layers"
             >
               <MergeLayersIcon size={16} />
             </button>
@@ -336,7 +484,7 @@ export default function LayerDrawer({
                   setMultiMode(false);
                 });
               }}
-              title="সিলেক্ট করাগুলো ডিলিট"
+              title="Delete Selected"
             >
               <Trash2 size={15} />
             </button>
@@ -347,7 +495,7 @@ export default function LayerDrawer({
                 setMultiMode(false);
                 setMultiIds([]);
               }}
-              title="সিলেক্ট মোড বাতিল"
+              title="Cancel"
             >
               <X size={16} />
             </button>

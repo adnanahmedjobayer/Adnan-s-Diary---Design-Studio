@@ -3,6 +3,7 @@ import { X, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { ObjectLayerContent } from './CanvasArea';
 import { TextLayerContent } from '../utils/textRenderer';
 import { getPatternCssStyle } from '../utils/patternMaker';
+import { hasBgTransparency } from '../color/colorPalette';
 import { resolveMoodFilter } from '../utils/moodFilters';
 import WatermarkOverlay from './WatermarkOverlay';
 
@@ -43,6 +44,8 @@ export default function FullscreenModal({
   const bgMood = !bgConfig.transparent
     ? resolveMoodFilter(bgConfig.moodFilter)
     : { filterParts: [], tintCss: null, blendMode: 'normal' };
+  const showChecker =
+    bgConfig.transparent || (!bgConfig.useImage && hasBgTransparency(bgConfig.gradient));
 
   const handleFsPointerDown = (e) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -114,7 +117,7 @@ export default function FullscreenModal({
         setFsZoom((z) => Number(Math.max(0.7, Math.min(4, z + delta)).toFixed(2)));
       }}
     >
-      <button className="fullscreen-close-btn" onClick={onClose} title="বন্ধ করুন">
+      <button className="fullscreen-close-btn" onClick={onClose} title="Close">
         <X size={20} />
       </button>
 
@@ -126,7 +129,7 @@ export default function FullscreenModal({
         onPointerCancel={handleFsPointerUp}
       >
         <div
-          className={`canvas-box ${bgConfig.transparent ? 'canvas-transparent-bg' : ''}`}
+          className={`canvas-box ${showChecker ? 'canvas-transparent-bg' : ''}`}
           style={{
             width: `${boxW}px`,
             height: `${boxH}px`,
@@ -180,6 +183,7 @@ export default function FullscreenModal({
 
           {layers.map((layer, index) => {
             if (layer.visible === false) return null;
+            const isCurvedText = layer.type === 'text' && Math.abs(layer.curve ?? 0) > 1;
             return (
               <div
                 key={layer.id}
@@ -187,8 +191,9 @@ export default function FullscreenModal({
                 style={{
                   left: `${layer.x}%`,
                   top: `${layer.y}%`,
-                  width: layer.type === 'text' && !layer.width ? 'fit-content' : `${layer.width}px`,
-                  maxWidth: layer.type === 'text' && !layer.width ? `${Math.round(boxW * 0.92)}px` : undefined,
+                  width: layer.type === 'text'
+                    ? (isCurvedText && layer.width ? `${layer.width}px` : 'max-content')
+                    : `${layer.width}px`,
                   height: layer.type === 'shape' ? `${layer.height || layer.width}px` : 'auto',
                   transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
                   zIndex: index + 1,
@@ -196,7 +201,7 @@ export default function FullscreenModal({
                 }}
               >
                 {layer.type === 'text' ? (
-                  <TextLayerContent layer={layer} />
+                  <TextLayerContent layer={layer} canvasBoxW={boxW} />
                 ) : (
                   <ObjectLayerContent layer={layer} />
                 )}

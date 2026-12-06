@@ -3,7 +3,7 @@ import { X, Type, Image as ImageIcon, Upload, Sparkles, Check, Stamp } from 'luc
 import { getLibraryFonts } from '../../library/fonts/loadFonts';
 import { getUserAssets } from '../../utils/userLibrary';
 import StepperSlider from './StepperSlider';
-import ColorPickerStrip from './ColorPickerStrip';
+import ColorPickerStrip from '../../color/ColorPickerStrip';
 
 const POSITIONS = [
   { id: 'bottom-right', label: 'নিচে ডানে' },

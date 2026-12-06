@@ -4,7 +4,7 @@ import { drawTextLayerOnCanvas } from './textRenderer';
 import { drawWatermarkOnCanvas } from './watermark';
 import { drawPatternOnCanvas } from './patternMaker';
 import { resolveMoodFilter } from './moodFilters';
-import { parseGradientCss } from './colorPalette';
+import { parseGradientCss } from '../color/colorPalette';
 
 function drawRoundedRectPath(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w / 2, h / 2);
@@ -21,15 +21,67 @@ function drawRoundedRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function buildCanvasFillStyle(ctx, colorStr, outW, outH) {
+  const parsed = parseGradientCss(colorStr || '');
+  if (!parsed || parsed.stops.length < 2) {
+    return colorStr || '#ffffff';
+  }
+  let grad;
+  if (parsed.type === 'radial') {
+    const rcx = ((parsed.cx ?? 50) / 100) * outW;
+    const rcy = ((parsed.cy ?? 50) / 100) * outH;
+    const maxR = Math.max(
+      1,
+      Math.hypot(rcx, rcy),
+      Math.hypot(outW - rcx, rcy),
+      Math.hypot(rcx, outH - rcy),
+      Math.hypot(outW - rcx, outH - rcy)
+    );
+    grad = ctx.createRadialGradient(rcx, rcy, 0, rcx, rcy, maxR);
+  } else {
+    const deg = parsed.angle ?? 135;
+    const rad = ((deg - 90) * Math.PI) / 180;
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
+    const halfLen = (Math.abs(outW * dx) + Math.abs(outH * dy)) / 2;
+    const cx = outW / 2;
+    const cy = outH / 2;
+    grad = ctx.createLinearGradient(
+      cx - dx * halfLen,
+      cy - dy * halfLen,
+      cx + dx * halfLen,
+      cy + dy * halfLen
+    );
+  }
+  parsed.stops.forEach((st, i) => {
+    const pos = Math.max(0, Math.min(1, (st.pos ?? (i / (parsed.stops.length - 1)) * 100) / 100));
+    grad.addColorStop(pos, st.color);
+  });
+  return grad;
+}
+
 export async function svgShapeToImage(
   shapeId,
   color,
   strokeColor = null,
   strokeWidth = 0,
-  customShape = null
+  customShape = null,
+  strokeDash = false,
+  shapeFillOff = false
 ) {
+  const seed = `exp_${Math.random().toString(36).slice(2, 7)}`;
   let svgMarkup = renderToStaticMarkup(
-    renderShapeSVG(shapeId, color, 1, strokeColor, strokeWidth, customShape)
+    renderShapeSVG(
+      shapeId,
+      color,
+      1,
+      strokeColor,
+      strokeWidth,
+      customShape,
+      seed,
+      strokeDash,
+      shapeFillOff
+    )
   );
   if (!svgMarkup.includes('xmlns=')) {
     svgMarkup = svgMarkup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
@@ -84,7 +136,9 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
         layer.color,
         layer.strokeEnabled ? (layer.strokeColor || '#ffffff') : null,
         layer.strokeEnabled ? (layer.strokeWidth ?? 2) : 0,
-        layer.customShape
+        layer.customShape,
+        Boolean(layer.strokeDash),
+        Boolean(layer.shapeFillOff)
       );
     } catch {}
   } else if (isMedia && layer.src) {
@@ -98,7 +152,14 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
       const mRatio = (mImg.naturalHeight || 1) / (mImg.naturalWidth || 1);
       h = w * mRatio;
 
-      if ((layer.borderRadius && layer.borderRadius > 0) || layer.strokeEnabled || layerMood.tintCss) {
+      const needsOffscreen = Boolean(
+        (layer.borderRadius && layer.borderRadius > 0) ||
+        layer.strokeEnabled ||
+        layerMood.tintCss ||
+        (layer.colorizeEnabled && layer.colorizeColor)
+      );
+
+      if (needsOffscreen) {
         const off = document.createElement('canvas');
         const sw = layer.strokeEnabled ? (layer.strokeWidth ?? 2) * scale : 0;
         off.width = Math.max(1, Math.ceil(w + sw * 2));
@@ -126,6 +187,28 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
           tCtx.drawImage(off, 0, 0);
           oCtx.clearRect(0, 0, off.width, off.height);
           oCtx.drawImage(tCan, 0, 0);
+        }
+
+        if (layer.colorizeEnabled && layer.colorizeColor) {
+          const cCan = document.createElement('canvas');
+          cCan.width = off.width;
+          cCan.height = off.height;
+          const cCtx = cCan.getContext('2d');
+          cCtx.fillStyle = buildCanvasFillStyle(cCtx, layer.colorizeColor, cCan.width, cCan.height);
+          cCtx.fillRect(0, 0, cCan.width, cCan.height);
+          cCtx.globalCompositeOperation = 'destination-in';
+          cCtx.drawImage(off, 0, 0);
+
+          const cAlpha = Math.max(0, Math.min(1, (layer.colorizeIntensity ?? 100) / 100));
+          if (cAlpha >= 0.99) {
+            oCtx.clearRect(0, 0, off.width, off.height);
+            oCtx.drawImage(cCan, 0, 0);
+          } else {
+            oCtx.save();
+            oCtx.globalAlpha = cAlpha;
+            oCtx.drawImage(cCan, 0, 0);
+            oCtx.restore();
+          }
         }
         oCtx.restore();
 
@@ -163,7 +246,15 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
     if (layer.type === 'shape' && layer.text3dEnabled) {
       try {
         const depth = layer.depth3d ?? 5;
-        const dImg = await svgShapeToImage(layer.shapeId, layer.color3d || '#334155', null, 0, layer.customShape);
+        const dImg = await svgShapeToImage(
+          layer.shapeId,
+          layer.color3d || '#334155',
+          null,
+          0,
+          layer.customShape,
+          false,
+          Boolean(layer.shapeFillOff)
+        );
         ctx.save();
         ctx.globalAlpha = layerOpacity * 0.45;
         for (let i = depth; i >= 1; i--) {
@@ -279,44 +370,7 @@ export async function renderCanvasToElement({
     }
     const bCtx = bgCan.getContext('2d');
 
-    const gradStr = bgConfig.gradient || '';
-    const parsedGrad = parseGradientCss(gradStr);
-    if (parsedGrad && parsedGrad.stops.length >= 2) {
-      let bgGrad;
-      if (parsedGrad.type === 'radial') {
-        const rcx = ((parsedGrad.cx ?? 50) / 100) * outW;
-        const rcy = ((parsedGrad.cy ?? 50) / 100) * outH;
-        const maxR = Math.max(
-          1,
-          Math.hypot(rcx, rcy),
-          Math.hypot(outW - rcx, rcy),
-          Math.hypot(rcx, outH - rcy),
-          Math.hypot(outW - rcx, outH - rcy)
-        );
-        bgGrad = bCtx.createRadialGradient(rcx, rcy, 0, rcx, rcy, maxR);
-      } else {
-        const deg = parsedGrad.angle ?? 180;
-        const rad = ((deg - 90) * Math.PI) / 180;
-        const dx = Math.cos(rad);
-        const dy = Math.sin(rad);
-        const halfLen = (Math.abs(outW * dx) + Math.abs(outH * dy)) / 2;
-        const cx = outW / 2;
-        const cy = outH / 2;
-        bgGrad = bCtx.createLinearGradient(
-          cx - dx * halfLen,
-          cy - dy * halfLen,
-          cx + dx * halfLen,
-          cy + dy * halfLen
-        );
-      }
-      parsedGrad.stops.forEach((st, i) => {
-        const pos = Math.max(0, Math.min(1, (st.pos ?? (i / (parsedGrad.stops.length - 1)) * 100) / 100));
-        bgGrad.addColorStop(pos, st.color);
-      });
-      bCtx.fillStyle = bgGrad;
-    } else {
-      bCtx.fillStyle = gradStr || '#121722';
-    }
+    bCtx.fillStyle = buildCanvasFillStyle(bCtx, bgConfig.gradient || '#121722', outW, outH);
     bCtx.fillRect(0, 0, outW, outH);
 
     if (bgConfig.useImage && bgConfig.imageSrc) {

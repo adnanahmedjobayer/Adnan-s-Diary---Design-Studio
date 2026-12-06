@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   RotateCcw, RotateCw, Maximize2, Lock, Unlock,
   Circle, FlipHorizontal, FlipVertical, X, Check, Search
@@ -7,6 +7,7 @@ import {
 const RATIOS = [
   { id: 'free', label: 'Free', r: null, rw: 20, rh: 16 },
   { id: '1:1', label: '1:1', r: 1, w: 1080, h: 1080, rw: 18, rh: 18 },
+  { id: '4:5', label: '4:5', r: 4 / 5, w: 1080, h: 1350, rw: 16, rh: 20 },
   { id: '16:9', label: '16:9', r: 16 / 9, w: 1280, h: 720, rw: 24, rh: 14 },
   { id: '4:3', label: '4:3', r: 4 / 3, w: 1200, h: 900, rw: 22, rh: 16 },
   { id: '3:2', label: '3:2', r: 3 / 2, w: 1200, h: 800, rw: 22, rh: 15 },
@@ -16,17 +17,25 @@ const RATIOS = [
   { id: '4:6', label: '4:6', r: 4 / 6, w: 800, h: 1200, rw: 14, rh: 21 }
 ];
 
-export default function BgCropModal({ imageSrc, onCancel, onApply }) {
+function detectInitialRatio(canvasSize) {
+  if (!canvasSize || !canvasSize.width || !canvasSize.height) return 'free';
+  const r = canvasSize.width / canvasSize.height;
+  const hit = RATIOS.find((item) => item.r && Math.abs(item.r - r) < 0.03);
+  return hit ? hit.id : 'free';
+}
+
+export default function BgCropModal({ imageSrc, canvasSize = null, onCancel, onApply }) {
   const stageRef = useRef(null);
   const dragRef = useRef(null);
 
+  const initialRatioId = useMemo(() => detectInitialRatio(canvasSize), [canvasSize]);
   const [rawImg, setRawImg] = useState(null);
   const [stageSize, setStageSize] = useState({ w: 320, h: 380 });
   const [rot, setRot] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
-  const [ratioId, setRatioId] = useState('free');
-  const [locked, setLocked] = useState(false);
+  const [ratioId, setRatioId] = useState(initialRatioId);
+  const [locked, setLocked] = useState(initialRatioId !== 'free');
   const [circleMode, setCircleMode] = useState(false);
   const [showZoom, setShowZoom] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -79,17 +88,14 @@ export default function BgCropModal({ imageSrc, onCancel, onApply }) {
     };
   };
 
-  // রোটেশন বা স্ক্রিন সাইজ বদলালে বক্স ফিট করা (zoom বদলালে বক্স রিসেট হবে না)
   useEffect(() => {
     if (!rawImg) return;
     const item = RATIOS.find((x) => x.id === ratioId);
     const baseW = Math.max(80, Math.round(srcW * fitScale * zoom));
     const baseH = Math.max(80, Math.round(srcH * fitScale * zoom));
     setBox(fitBoxToRatio(item?.r || null, baseW, baseH));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawImg, rot, stageSize.w, stageSize.h]);
 
-  // জুম কমালে যেন ক্রপ বক্স ছবির বাইরে না যায় শুধু সেটুকু সীমাবদ্ধ করা
   useEffect(() => {
     if (!rawImg) return;
     setBox((prev) => {
@@ -226,7 +232,7 @@ export default function BgCropModal({ imageSrc, onCancel, onApply }) {
   return (
     <div className="px-crop-overlay">
       <div className="px-crop-topbar">
-        <span>Crop ({Math.round(box.w)}×{Math.round(box.h)})</span>
+        <span>Crop ({Math.round(box.w)}x{Math.round(box.h)})</span>
         <button className="icon-btn" onClick={() => setShowZoom((z) => !z)} title="Zoom">
           <Search size={16} />
         </button>

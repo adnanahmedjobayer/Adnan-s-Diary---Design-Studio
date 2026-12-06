@@ -1,6 +1,6 @@
 import React from 'react';
 import StepperSlider from './StepperSlider';
-import ColorPickerStrip from './ColorPickerStrip';
+import ColorPickerStrip from '../../color/ColorPickerStrip';
 
 export default function TextEffectTools({ tool, layer, updateLayer }) {
   const patch = (obj) => updateLayer(layer.id, obj);

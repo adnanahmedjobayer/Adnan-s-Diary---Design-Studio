@@ -39,15 +39,15 @@ export default function ColorPanel({ selectedLayer, updateLayer, bgConfig, setBg
   return (
     <>
       <div className="strip-header">
-        <span>লেয়ার কালার ও ব্যাকগ্রাউন্ড ব্রাইটনেস</span>
+        <span>Color & Brightness</span>
         <span>
           {isText
-            ? 'সিলেক্টেড টেক্সট'
+            ? 'Text'
             : isShape
-            ? 'সিলেক্টেড শেপ'
+            ? 'Shape'
             : selectedLayer
-            ? 'ছবি/স্টিকার (ফিল্টার ব্যবহার করুন)'
-            : 'ব্যাকগ্রাউন্ড কালার'}
+            ? 'Media Layer'
+            : 'Background'}
         </span>
       </div>
 
@@ -100,7 +100,7 @@ export default function ColorPanel({ selectedLayer, updateLayer, bgConfig, setBg
       />
 
       <div className="slider-row">
-        <span>ব্রাইটনেস: {bgConfig.brightness ?? 85}%</span>
+        <span>Brightness: {bgConfig.brightness ?? 85}%</span>
         <input
           type="range"
           min="30"

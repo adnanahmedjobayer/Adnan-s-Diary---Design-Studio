@@ -2,6 +2,9 @@ const DB_NAME = 'adnans_diary_db';
 const STORE_NAME = 'autosave';
 const PROJECT_KEY = 'latest-project';
 
+const blobDataUrlCache = new Map();
+let lastSavedSig = '';
+
 function openDB() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
@@ -18,16 +21,40 @@ function openDB() {
 
 async function blobUrlToDataUrl(src) {
   if (!src || !src.startsWith('blob:')) return src;
+  if (blobDataUrlCache.has(src)) {
+    return blobDataUrlCache.get(src);
+  }
   try {
     const res = await fetch(src);
     const blob = await res.blob();
-    return await new Promise((resolve) => {
+    const dataUrl = await new Promise((resolve) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(reader.result || src);
       reader.readAsDataURL(blob);
     });
+    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
+      if (blobDataUrlCache.size >= 40) {
+        const oldestKey = blobDataUrlCache.keys().next().value;
+        blobDataUrlCache.delete(oldestKey);
+      }
+      blobDataUrlCache.set(src, dataUrl);
+    }
+    return dataUrl;
   } catch {
     return src;
+  }
+}
+
+function buildStateSignature(bgConfig, layers, canvasSize) {
+  try {
+    return JSON.stringify({
+      w: canvasSize?.width || 1080,
+      h: canvasSize?.height || 1080,
+      bg: bgConfig,
+      layers
+    });
+  } catch {
+    return String(Date.now());
   }
 }
 
@@ -37,6 +64,9 @@ export async function saveAutoProject(
   canvasSize = { width: 1080, height: 1080 }
 ) {
   try {
+    const sig = buildStateSignature(bgConfig, layers, canvasSize);
+    if (sig === lastSavedSig) return;
+
     const cleanBg = { ...bgConfig };
     if (cleanBg.imageSrc) {
       cleanBg.imageSrc = await blobUrlToDataUrl(cleanBg.imageSrc);
@@ -77,12 +107,13 @@ export async function saveAutoProject(
         },
         PROJECT_KEY
       );
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        lastSavedSig = sig;
+        resolve();
+      };
       tx.onerror = () => reject(tx.error);
     });
-  } catch (err) {
-    console.warn('Auto-save skipped:', err);
-  }
+  } catch {}
 }
 
 export async function loadAutoProject() {
@@ -100,6 +131,7 @@ export async function loadAutoProject() {
 }
 
 export async function clearAutoProject() {
+  lastSavedSig = '';
   try {
     const db = await openDB();
     await new Promise((resolve, reject) => {

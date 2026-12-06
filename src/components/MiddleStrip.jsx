@@ -4,7 +4,7 @@ const ThemePanel = lazy(() => import('./panels/ThemePanel'));
 const TextPanel = lazy(() => import('./panels/TextPanel'));
 const ShapePanel = lazy(() => import('./panels/ShapePanel'));
 const BackgroundPanel = lazy(() => import('./panels/BackgroundPanel'));
-const ColorPanel = lazy(() => import('./panels/ColorPanel'));
+const ColorPanel = lazy(() => import('../color/ColorPanel'));
 
 export default function MiddleStrip(props) {
   const { activeTab } = props;

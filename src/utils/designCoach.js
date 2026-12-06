@@ -1,4 +1,4 @@
-import { parseGradientCss } from './colorPalette';
+import { parseGradientCss } from '../color/colorPalette';
 
 function parseColorRgb(colorStr = '') {
   if (typeof colorStr !== 'string') return null;

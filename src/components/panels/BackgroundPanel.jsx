@@ -8,7 +8,7 @@ import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../../utils/
 import { DEFAULT_PATTERN, PATTERN_LIST, getPatternCssStyle } from '../../utils/patternMaker';
 import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../../utils/moodFilters';
 import StepperSlider from './StepperSlider';
-import ColorPickerStrip from './ColorPickerStrip';
+import ColorPickerStrip from '../../color/ColorPickerStrip';
 
 const SIZE_PRESETS = [
   { label: '1:1 Square', w: 1080, h: 1080 },

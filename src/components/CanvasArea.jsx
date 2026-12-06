@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCw, Check, X, Eraser, Minus, Plus, RotateCcw, ArrowDownRight } from 'lucide-react';
-import { TextLayerContent } from '../utils/textRenderer';
+import { getTextNaturalMaxWidth, TextLayerContent } from '../utils/textRenderer';
 import { getPatternCssStyle } from '../utils/patternMaker';
-import { parseGradientCss } from '../utils/colorPalette';
+import { hasBgTransparency, parseGradientCss, splitSvgStopColor } from '../color/colorPalette';
 import { resolveMoodFilter } from '../utils/moodFilters';
 import {
   collectOtherLayerTargets,
@@ -19,7 +19,10 @@ export const renderShapeSVG = (
   opacity = 0.85,
   strokeColor = null,
   strokeWidth = 0,
-  customShape = null
+  customShape = null,
+  uidSeed = null,
+  strokeDash = false,
+  shapeFillOff = false
 ) => {
   const props = {
     xmlns: 'http://www.w3.org/2000/svg',
@@ -38,11 +41,16 @@ export const renderShapeSVG = (
   let fillCol = color;
 
   if (parsedGrad) {
-    let h = 0;
-    for (let i = 0; i < color.length; i++) {
-      h = ((h << 5) - h + color.charCodeAt(i)) | 0;
+    let gid = '';
+    if (uidSeed) {
+      gid = `shg_${String(uidSeed).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    } else {
+      let h = 0;
+      for (let i = 0; i < color.length; i++) {
+        h = ((h << 5) - h + color.charCodeAt(i)) | 0;
+      }
+      gid = `shg_${Math.abs(h).toString(36)}`;
     }
-    const gid = `shg_${Math.abs(h).toString(36)}`;
 
     if (parsedGrad.type === 'radial') {
       gradDef = (
@@ -54,9 +62,12 @@ export const renderShapeSVG = (
             cy={parsedGrad.cy ?? 50}
             r={65}
           >
-            {parsedGrad.stops.map((st, idx) => (
-              <stop key={idx} offset={`${Math.max(0, Math.min(100, st.pos))}%`} stopColor={st.color} />
-            ))}
+            {parsedGrad.stops.map((st, idx) => {
+              const s = splitSvgStopColor(st.color);
+              return (
+                <stop key={idx} offset={`${Math.max(0, Math.min(100, st.pos))}%`} stopColor={s.color} stopOpacity={s.opacity} />
+              );
+            })}
           </radialGradient>
         </defs>
       );
@@ -75,9 +86,12 @@ export const renderShapeSVG = (
             x2={Number((50 + dx).toFixed(2))}
             y2={Number((50 + dy).toFixed(2))}
           >
-            {parsedGrad.stops.map((st, idx) => (
-              <stop key={idx} offset={`${Math.max(0, Math.min(100, st.pos))}%`} stopColor={st.color} />
-            ))}
+            {parsedGrad.stops.map((st, idx) => {
+              const s = splitSvgStopColor(st.color);
+              return (
+                <stop key={idx} offset={`${Math.max(0, Math.min(100, st.pos))}%`} stopColor={s.color} stopOpacity={s.opacity} />
+              );
+            })}
           </linearGradient>
         </defs>
       );
@@ -93,11 +107,13 @@ export const renderShapeSVG = (
   );
 
   if (shapeId === 'custom' && customShape?.d) {
-    const fillOp = customShape.fillOpacity ?? 1;
+    const fillOp = shapeFillOff ? 0 : (customShape.fillOpacity ?? 1);
     const fillAttr = fillOp <= 0 ? 'none' : fillCol;
     const hasExtStroke = strokeColor && strokeWidth > 0;
-    const borderCol = hasExtStroke ? strokeColor : customShape.hasBorder ? fillCol : 'none';
-    const borderW = hasExtStroke ? strokeWidth : customShape.hasBorder ? (customShape.defaultStrokeWidth ?? 2.8) : 0;
+    const useBorder = hasExtStroke || customShape.hasBorder || shapeFillOff;
+    const borderCol = hasExtStroke ? strokeColor : useBorder ? fillCol : 'none';
+    const borderW = hasExtStroke ? strokeWidth : useBorder ? (customShape.defaultStrokeWidth ?? 2.8) : 0;
+    const isDashed = Boolean(strokeDash || customShape.strokeDash);
 
     return wrapSvg(
       <path
@@ -107,7 +123,7 @@ export const renderShapeSVG = (
         fillRule={customShape.fillRule || 'nonzero'}
         stroke={borderCol}
         strokeWidth={borderW}
-        strokeDasharray={customShape.strokeDash ? '6 4' : undefined}
+        strokeDasharray={isDashed ? '6 4' : undefined}
         strokeLinecap="round"
         strokeLinejoin="round"
       />,
@@ -116,120 +132,126 @@ export const renderShapeSVG = (
   }
 
   const hasStroke = Boolean(strokeColor && strokeWidth > 0);
-  const extraStroke = hasStroke ? { stroke: strokeColor, strokeWidth } : {};
+  const dashProps = strokeDash ? { strokeDasharray: '6 4', strokeLinecap: 'round' } : {};
+  const extraStroke = hasStroke
+    ? { stroke: strokeColor, strokeWidth, ...dashProps }
+    : shapeFillOff
+    ? { stroke: fillCol, strokeWidth: 2.8, ...dashProps }
+    : {};
   const borderCol = hasStroke ? strokeColor : fillCol;
   const getW = (def) => (hasStroke ? strokeWidth : def);
+  const solidFill = shapeFillOff ? 'none' : fillCol;
 
   switch (shapeId) {
     case 'divider-flower':
       return wrapSvg(
         <>
-          <line x1="5" y1="50" x2="38" y2="50" stroke={borderCol} strokeWidth={getW(2.5)} strokeLinecap="round" />
-          <circle cx="50" cy="50" r="6" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} />
-          <circle cx="50" cy="50" r="2" fill={fillCol} />
-          <line x1="62" y1="50" x2="95" y2="50" stroke={borderCol} strokeWidth={getW(2.5)} strokeLinecap="round" />
+          <line x1="5" y1="50" x2="38" y2="50" stroke={borderCol} strokeWidth={getW(2.5)} strokeLinecap="round" {...dashProps} />
+          <circle cx="50" cy="50" r="6" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
+          <circle cx="50" cy="50" r="2" fill={solidFill} />
+          <line x1="62" y1="50" x2="95" y2="50" stroke={borderCol} strokeWidth={getW(2.5)} strokeLinecap="round" {...dashProps} />
         </>
       );
     case 'quote-frame':
       return wrapSvg(
         <>
-          <rect x="4" y="4" width="92" height="92" rx="12" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} />
+          <rect x="4" y="4" width="92" height="92" rx="12" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
           <rect x="9" y="9" width="82" height="82" rx="8" fill="none" stroke={borderCol} strokeWidth="1" strokeDasharray="4 3" />
         </>,
         { preserveAspectRatio: 'none' }
       );
     case 'corner-bracket':
       return wrapSvg(
-        <path d="M5 25 L5 5 L25 5 M75 5 L95 5 L95 25 M95 75 L95 95 L75 95 M25 95 L5 95 L5 75" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" />,
+        <path d="M5 25 L5 5 L25 5 M75 5 L95 5 L95 25 M95 75 L95 95 L75 95 M25 95 L5 95 L5 75" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" {...dashProps} />,
         { preserveAspectRatio: 'none' }
       );
     case 'glass-card':
       return wrapSvg(
-        <rect x="2" y="2" width="96" height="96" rx="16" fill={fillCol} fillOpacity="0.16" stroke={borderCol} strokeWidth={getW(2)} />,
+        <rect x="2" y="2" width="96" height="96" rx="16" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.16} stroke={borderCol} strokeWidth={getW(2)} {...dashProps} />,
         { preserveAspectRatio: 'none' }
       );
     case 'heart-outline':
       return wrapSvg(
-        <path d="M50 85 C20 62 8 42 20 25 C30 12 45 18 50 30 C55 18 70 12 80 25 C92 42 80 62 50 85 Z" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} />
+        <path d="M50 85 C20 62 8 42 20 25 C30 12 45 18 50 30 C55 18 70 12 80 25 C92 42 80 62 50 85 Z" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} {...dashProps} />
       );
     case 'heart-solid':
       return wrapSvg(
-        <path d="M50 85 C20 62 8 42 20 25 C30 12 45 18 50 30 C55 18 70 12 80 25 C92 42 80 62 50 85 Z" fill={fillCol} {...extraStroke} />
+        <path d="M50 85 C20 62 8 42 20 25 C30 12 45 18 50 30 C55 18 70 12 80 25 C92 42 80 62 50 85 Z" fill={solidFill} {...extraStroke} />
       );
     case 'crescent-moon':
       return wrapSvg(
-        <path d="M62 15 A36 36 0 1 0 85 72 A28 28 0 1 1 62 15 Z" fill={fillCol} {...extraStroke} />
+        <path d="M62 15 A36 36 0 1 0 85 72 A28 28 0 1 1 62 15 Z" fill={solidFill} {...extraStroke} />
       );
     case 'sparkle-stars':
       return wrapSvg(
         <>
-          <path d="M50 10 L55 40 L85 45 L55 50 L50 80 L45 50 L15 45 L45 40 Z" fill={fillCol} {...extraStroke} />
-          <circle cx="78" cy="22" r="4" fill={fillCol} />
-          <circle cx="22" cy="75" r="3" fill={fillCol} />
+          <path d="M50 10 L55 40 L85 45 L55 50 L50 80 L45 50 L15 45 L45 40 Z" fill={solidFill} {...extraStroke} />
+          <circle cx="78" cy="22" r="4" fill={solidFill} {...extraStroke} />
+          <circle cx="22" cy="75" r="3" fill={solidFill} {...extraStroke} />
         </>
       );
     case 'ribbon-banner':
       return wrapSvg(
-        <path d="M10 30 L90 30 L82 50 L90 70 L10 70 L18 50 Z" fill={fillCol} fillOpacity="0.25" stroke={borderCol} strokeWidth={getW(2.5)} />,
+        <path d="M10 30 L90 30 L82 50 L90 70 L10 70 L18 50 Z" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.25} stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />,
         { preserveAspectRatio: 'none' }
       );
     case 'circle-ring':
       return wrapSvg(
         <>
-          <circle cx="50" cy="50" r="42" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} />
+          <circle cx="50" cy="50" r="42" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
           <circle cx="50" cy="50" r="36" fill="none" stroke={borderCol} strokeWidth="1" strokeDasharray="5 4" />
         </>
       );
     case 'diamond-frame':
       return wrapSvg(
-        <polygon points="50,5 95,50 50,95 5,50" fill="none" stroke={borderCol} strokeWidth={getW(3)} />
+        <polygon points="50,5 95,50 50,95 5,50" fill="none" stroke={borderCol} strokeWidth={getW(3)} {...dashProps} />
       );
     case 'leaf-branch':
       return wrapSvg(
         <>
-          <path d="M15 80 Q50 50 85 20" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} />
-          <ellipse cx="42" cy="44" rx="10" ry="5" transform="rotate(-35 42 44)" fill={fillCol} />
-          <ellipse cx="62" cy="36" rx="10" ry="5" transform="rotate(25 62 36)" fill={fillCol} />
-          <ellipse cx="58" cy="54" rx="10" ry="5" transform="rotate(-35 58 54)" fill={fillCol} />
+          <path d="M15 80 Q50 50 85 20" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
+          <ellipse cx="42" cy="44" rx="10" ry="5" transform="rotate(-35 42 44)" fill={solidFill} {...extraStroke} />
+          <ellipse cx="62" cy="36" rx="10" ry="5" transform="rotate(25 62 36)" fill={solidFill} {...extraStroke} />
+          <ellipse cx="58" cy="54" rx="10" ry="5" transform="rotate(-35 58 54)" fill={solidFill} {...extraStroke} />
         </>
       );
     case 'quote-marks':
       return wrapSvg(
-        <text x="50" y="72" textAnchor="middle" fontSize="85" fontFamily="Georgia, serif" fill={fillCol} opacity="0.45" {...extraStroke}>“”</text>
+        <text x="50" y="72" textAnchor="middle" fontSize="85" fontFamily="Georgia, serif" fill={solidFill} opacity="0.45" {...extraStroke}>“”</text>
       );
     case 'arch-window':
       return wrapSvg(
-        <path d="M12 95 L12 45 A38 38 0 0 1 88 45 L88 95 Z" fill="none" stroke={borderCol} strokeWidth={getW(3)} />,
+        <path d="M12 95 L12 45 A38 38 0 0 1 88 45 L88 95 Z" fill="none" stroke={borderCol} strokeWidth={getW(3)} {...dashProps} />,
         { preserveAspectRatio: 'none' }
       );
     case 'underline-wave':
       return wrapSvg(
-        <path d="M8 50 Q29 35 50 50 T92 50" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" />
+        <path d="M8 50 Q29 35 50 50 T92 50" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" {...dashProps} />
       );
     case 'hexagon-badge':
       return wrapSvg(
-        <polygon points="50,5 90,27 90,73 50,95 10,73 10,27" fill="none" stroke={borderCol} strokeWidth={getW(3)} />
+        <polygon points="50,5 90,27 90,73 50,95 10,73 10,27" fill="none" stroke={borderCol} strokeWidth={getW(3)} {...dashProps} />
       );
     case 'broken-heart':
       return wrapSvg(
         <>
-          <path d="M48 82 C20 60 10 40 22 25 C31 14 43 19 48 29 L44 45 L52 56 L48 82 Z" fill={fillCol} {...extraStroke} />
-          <path d="M53 82 C81 60 91 40 79 25 C70 14 58 19 53 29 L49 45 L57 56 L53 82 Z" fill={fillCol} opacity="0.7" {...extraStroke} />
+          <path d="M48 82 C20 60 10 40 22 25 C31 14 43 19 48 29 L44 45 L52 56 L48 82 Z" fill={solidFill} {...extraStroke} />
+          <path d="M53 82 C81 60 91 40 79 25 C70 14 58 19 53 29 L49 45 L57 56 L53 82 Z" fill={solidFill} opacity="0.7" {...extraStroke} />
         </>
       );
     case 'cloud-mist':
       return wrapSvg(
-        <path d="M25 68 H75 A16 16 0 0 0 73 36 A22 22 0 0 0 32 32 A18 18 0 0 0 25 68 Z" fill={fillCol} fillOpacity="0.25" stroke={borderCol} strokeWidth={getW(2)} />
+        <path d="M25 68 H75 A16 16 0 0 0 73 36 A22 22 0 0 0 32 32 A18 18 0 0 0 25 68 Z" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.25} stroke={borderCol} strokeWidth={getW(2)} {...dashProps} />
       );
     case 'pill-tag':
       return wrapSvg(
-        <rect x="5" y="25" width="90" height="50" rx="25" fill={fillCol} fillOpacity="0.22" stroke={borderCol} strokeWidth={getW(2.5)} />,
+        <rect x="5" y="25" width="90" height="50" rx="25" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.22} stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />,
         { preserveAspectRatio: 'none' }
       );
     case 'crown-minimal':
     default:
       return wrapSvg(
-        <path d="M15 72 L22 32 L40 50 L50 24 L60 50 L78 32 L85 72 Z" fill="none" stroke={borderCol} strokeWidth={getW(3)} strokeLinejoin="round" />
+        <path d="M15 72 L22 32 L40 50 L50 24 L60 50 L78 32 L85 72 Z" fill="none" stroke={borderCol} strokeWidth={getW(3)} strokeLinejoin="round" {...dashProps} />
       );
   }
 };
@@ -284,16 +306,31 @@ export function ObjectLayerContent({ layer }) {
             zIndex: -1
           }}
         >
-          {!isMedia && renderShapeSVG(layer.shapeId, layer.color3d || '#334155', layer.opacity ?? 0.85, null, 0, layer.customShape)}
+          {!isMedia && renderShapeSVG(
+            layer.shapeId,
+            layer.color3d || '#334155',
+            layer.opacity ?? 0.85,
+            null,
+            0,
+            layer.customShape,
+            `${layer.id}_3d_${i}`,
+            false,
+            Boolean(layer.shapeFillOff)
+          )}
         </div>
       ))
     : null;
+
+  const colEnabled = Boolean(isMedia && layer.colorizeEnabled && layer.colorizeColor);
+  const colIntensity = Math.max(0, Math.min(1, (layer.colorizeIntensity ?? 100) / 100));
+  const hideBaseImg = colEnabled && colIntensity >= 0.99;
 
   const content = isMedia ? (
     <div
       style={{
         position: 'relative',
         width: '100%',
+        opacity: layer.opacity ?? 1,
         borderRadius: layer.borderRadius ? `${layer.borderRadius}px` : 0,
         overflow: layer.borderRadius ? 'hidden' : 'visible',
         border: layer.strokeEnabled ? `${layer.strokeWidth ?? 2}px solid ${layer.strokeColor || '#ffffff'}` : 'none'
@@ -306,18 +343,35 @@ export function ObjectLayerContent({ layer }) {
         style={{
           width: '100%',
           height: 'auto',
-          opacity: layer.opacity ?? 1,
+          opacity: hideBaseImg ? 0 : 1,
           display: 'block',
           pointerEvents: 'none'
         }}
       />
-      {layerMood.tintCss && (
+      {layerMood.tintCss && !hideBaseImg && (
         <div
           style={{
             position: 'absolute',
             inset: 0,
             backgroundColor: layerMood.tintCss,
             mixBlendMode: layerMood.blendMode,
+            WebkitMaskImage: `url(${layer.src})`,
+            maskImage: `url(${layer.src})`,
+            WebkitMaskSize: '100% 100%',
+            maskSize: '100% 100%',
+            WebkitMaskRepeat: 'no-repeat',
+            maskRepeat: 'no-repeat',
+            pointerEvents: 'none'
+          }}
+        />
+      )}
+      {colEnabled && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: layer.colorizeColor,
+            opacity: colIntensity,
             WebkitMaskImage: `url(${layer.src})`,
             maskImage: `url(${layer.src})`,
             WebkitMaskSize: '100% 100%',
@@ -336,7 +390,10 @@ export function ObjectLayerContent({ layer }) {
       layer.opacity ?? 0.85,
       layer.strokeEnabled ? (layer.strokeColor || '#ffffff') : null,
       layer.strokeWidth ?? 2,
-      layer.customShape
+      layer.customShape,
+      layer.id,
+      Boolean(layer.strokeDash),
+      Boolean(layer.shapeFillOff)
     )
   );
 
@@ -472,6 +529,8 @@ export default function CanvasArea({
   const bgMood = !bgConfig.transparent
     ? resolveMoodFilter(bgConfig.moodFilter)
     : { filterParts: [], tintCss: null, blendMode: 'normal' };
+  const showChecker =
+    bgConfig.transparent || (!bgConfig.useImage && hasBgTransparency(bgConfig.gradient));
 
   const clampPan = (nx, ny, z = zoom) => {
     if (z <= 1.01) return { x: 0, y: 0 };
@@ -667,15 +726,24 @@ export default function CanvasArea({
       ? (layer.height || layer.width || 110)
       : (layerEl?.offsetHeight || 60);
 
+    const isText = layer.type === 'text';
+    const isCurvedText = isText && Math.abs(layer.curve ?? 0) > 1;
+    const naturalMaxW = isText && !isCurvedText ? getTextNaturalMaxWidth(layer, boxW) : Math.round(boxW * 1.5);
+    const startW = isText && !isCurvedText
+      ? Math.min(naturalMaxW, layer.width || domW)
+      : (layer.width || domW);
+
     dragInfo.current = {
       id: layer.id,
       type: layer.type,
+      isCurvedText,
+      naturalMaxW,
       mode,
       startX: e.clientX,
       startY: e.clientY,
       origX: layer.x,
       origY: layer.y,
-      origW: layer.width || domW,
+      origW: startW,
       hasManualWidth: Boolean(layer.width),
       origH: domH,
       origFontSize: layer.fontSize || 22,
@@ -740,10 +808,10 @@ export default function CanvasArea({
         if (d.hasManualWidth) {
           const nextW = Math.round(d.origW * f);
           updateLayer(d.id, { fontSize: nextSize, width: nextW });
-          setHud({ type: 'scale', text: `ফন্ট: ${nextSize}px • প্রস্থ: ${nextW}px` });
+          setHud({ type: 'scale', text: `Font: ${nextSize}px • W: ${nextW}px` });
         } else {
           updateLayer(d.id, { fontSize: nextSize });
-          setHud({ type: 'scale', text: `ফন্ট: ${nextSize}px` });
+          setHud({ type: 'scale', text: `Font: ${nextSize}px` });
         }
       } else if (d.type === 'shape') {
         const minF = Math.max(20 / d.origW, 20 / d.origH);
@@ -752,19 +820,32 @@ export default function CanvasArea({
         const nextW = Math.round(d.origW * f);
         const nextH = Math.round(d.origH * f);
         updateLayer(d.id, { width: nextW, height: nextH });
-        setHud({ type: 'scale', text: `সাইজ: ${nextW} × ${nextH}` });
+        setHud({ type: 'scale', text: `${nextW} x ${nextH}` });
       } else {
         const nextW = Math.max(24, Math.min(maxDim, Math.round(d.origW * rawFactor)));
         updateLayer(d.id, { width: nextW });
-        setHud({ type: 'scale', text: `প্রস্থ: ${nextW}px` });
+        setHud({ type: 'scale', text: `W: ${nextW}px` });
       }
     } else if (d.mode === 'width-r' || d.mode === 'width-l') {
       const rad = ((d.origRot || 0) * Math.PI) / 180;
       const proj = dx * Math.cos(rad) + dy * Math.sin(rad);
-      const delta = (d.mode === 'width-r' ? proj * 1.5 : -proj * 1.5) / (d.origZoom || 1);
-      const nextW = Math.max(24, Math.min(Math.round(boxW * 1.5), Math.round(d.origW + delta)));
-      updateLayer(d.id, { width: nextW });
-      setHud({ type: 'size', text: `প্রস্থ: ${nextW}px` });
+      const delta = (d.mode === 'width-r' ? proj * 2 : -proj * 2) / (d.origZoom || 1);
+
+      if (d.type === 'text' && !d.isCurvedText) {
+        const maxAllowed = Math.min(Math.round(boxW * 1.5), d.naturalMaxW);
+        const rawW = Math.max(28, Math.round(d.origW + delta));
+        if (rawW >= maxAllowed - 1) {
+          updateLayer(d.id, { width: null });
+          setHud({ type: 'size', text: 'Auto-fit' });
+        } else {
+          updateLayer(d.id, { width: rawW });
+          setHud({ type: 'size', text: `Wrap: ${rawW}px` });
+        }
+      } else {
+        const nextW = Math.max(24, Math.min(Math.round(boxW * 1.5), Math.round(d.origW + delta)));
+        updateLayer(d.id, { width: nextW });
+        setHud({ type: 'size', text: `W: ${nextW}px` });
+      }
     } else if (d.mode === 'rotate') {
       const layer = layers.find((l) => l.id === d.id);
       if (!layer) return;
@@ -824,7 +905,7 @@ export default function CanvasArea({
             <button
               className="canvas-zoom-btn"
               onClick={() => applyZoom(sliderToZoom(zoomToSlider(zoom) - 8))}
-              title="জুম কমান"
+              title="Zoom Out"
             >
               <Minus size={13} />
             </button>
@@ -839,7 +920,7 @@ export default function CanvasArea({
             <button
               className="canvas-zoom-btn"
               onClick={() => applyZoom(sliderToZoom(zoomToSlider(zoom) + 8))}
-              title="জুম বাড়ান"
+              title="Zoom In"
             >
               <Plus size={13} />
             </button>
@@ -848,7 +929,7 @@ export default function CanvasArea({
               className="canvas-zoom-btn"
               style={{ background: '#0284c7', borderColor: '#38bdf8' }}
               onClick={onExitZoomMode}
-              title="জুম মোড শেষ"
+              title="Done"
             >
               <Check size={13} />
             </button>
@@ -860,7 +941,7 @@ export default function CanvasArea({
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
               }}
-              title="জুম রিসেট (1x)"
+              title="Reset"
             >
               <RotateCcw size={12} />
             </button>
@@ -870,7 +951,7 @@ export default function CanvasArea({
 
       <div
         ref={canvasRef}
-        className={`canvas-box ${bgConfig.transparent ? 'canvas-transparent-bg' : ''}`}
+        className={`canvas-box ${showChecker ? 'canvas-transparent-bg' : ''}`}
         style={{
           width: `${boxW}px`,
           height: `${boxH}px`,
@@ -927,6 +1008,7 @@ export default function CanvasArea({
         {layers.map((layer, index) => {
           if (layer.visible === false) return null;
           const isSelected = !drawMode && layer.id === selectedId;
+          const isCurvedText = layer.type === 'text' && Math.abs(layer.curve ?? 0) > 1;
 
           return (
             <div
@@ -945,14 +1027,19 @@ export default function CanvasArea({
               style={{
                 left: `${layer.x}%`,
                 top: `${layer.y}%`,
-                width: layer.type === 'text' && !layer.width ? 'fit-content' : `${layer.width}px`,
-                maxWidth: layer.type === 'text' && !layer.width ? `${Math.round(boxW * 0.92)}px` : undefined,
+                width: layer.type === 'text'
+                  ? (isCurvedText && layer.width ? `${layer.width}px` : 'max-content')
+                  : `${layer.width}px`,
                 height: layer.type === 'shape' ? `${layer.height || layer.width}px` : 'auto',
                 transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
                 zIndex: index + 1
               }}
             >
-              {layer.type === 'text' ? <TextLayerContent layer={layer} /> : <ObjectLayerContent layer={layer} />}
+              {layer.type === 'text' ? (
+                <TextLayerContent layer={layer} canvasBoxW={boxW} />
+              ) : (
+                <ObjectLayerContent layer={layer} />
+              )}
 
               {isSelected && (
                 <>
@@ -974,7 +1061,7 @@ export default function CanvasArea({
                   />
                   <div
                     className="handle-scale-br"
-                    title="ছোট-বড় করুন"
+                    title="Resize"
                     onPointerDown={(e) => handlePointerDown(e, layer, 'scale')}
                   >
                     <ArrowDownRight size={11} />
@@ -1028,9 +1115,9 @@ export default function CanvasArea({
             <input type="range" min="2" max="20" value={drawSize} onChange={(e) => setDrawSize(Number(e.target.value))} style={{ width: 62, accentColor: '#38bdf8' }} />
           </div>
           <div className="draw-actions">
-            <button className="draw-btn" onClick={handleClearDraw} title="মুছুন"><Eraser size={14} /></button>
-            <button className="draw-btn cancel" onClick={onCancelDrawing} title="বাতিল"><X size={14} /></button>
-            <button className="draw-btn done" onClick={handleSaveDraw} title="লেয়ারে যোগ করুন"><Check size={14} /> সেভ</button>
+            <button className="draw-btn" onClick={handleClearDraw} title="Clear"><Eraser size={14} /></button>
+            <button className="draw-btn cancel" onClick={onCancelDrawing} title="Cancel"><X size={14} /></button>
+            <button className="draw-btn done" onClick={handleSaveDraw} title="Save"><Check size={14} /> Save</button>
           </div>
         </div>
       )}

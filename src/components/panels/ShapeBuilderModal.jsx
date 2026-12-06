@@ -6,8 +6,8 @@ import {
   Maximize2, Minimize2, ZoomIn, ZoomOut, Move,
   MousePointer, Plus, ImagePlus, Eye, EyeOff, RotateCcw, Layers
 } from 'lucide-react';
-import { parseGradientCss } from '../../utils/colorPalette';
-import ColorPickerStrip from './ColorPickerStrip';
+import { parseGradientCss, splitSvgStopColor } from '../../color/colorPalette';
+import ColorPickerStrip from '../../color/ColorPickerStrip';
 
 const PRESET_SHAPES = [
   { id: 'rect', label: 'আয়ত/বর্গ' },
@@ -1263,13 +1263,13 @@ export default function ShapeBuilderModal({ onClose, onAddToCanvas, onSaveAndAdd
               r="65%"
             >
               {parsedGrad.stops.map((st, idx) => (
-                <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={st.color} />
+                <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={splitSvgStopColor(st.color).color} stopOpacity={splitSvgStopColor(st.color).opacity} />
               ))}
             </radialGradient>
           ) : (
             <linearGradient id="sb_grad" x1={gx1} y1={gy1} x2={gx2} y2={gy2}>
               {parsedGrad.stops.map((st, idx) => (
-                <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={st.color} />
+                <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={splitSvgStopColor(st.color).color} stopOpacity={splitSvgStopColor(st.color).opacity} />
               ))}
             </linearGradient>
           )}
@@ -1914,13 +1914,13 @@ export default function ShapeBuilderModal({ onClose, onAddToCanvas, onSaveAndAdd
                         r="65%"
                       >
                         {parsedGrad.stops.map((st, idx) => (
-                          <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={st.color} />
+                          <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={splitSvgStopColor(st.color).color} stopOpacity={splitSvgStopColor(st.color).opacity} />
                         ))}
                       </radialGradient>
                     ) : (
                       <linearGradient id="sb_grad" x1={gx1} y1={gy1} x2={gx2} y2={gy2}>
                         {parsedGrad.stops.map((st, idx) => (
-                          <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={st.color} />
+                          <stop key={idx} offset={`${clamp(st.pos, 0, 100)}%`} stopColor={splitSvgStopColor(st.color).color} stopOpacity={splitSvgStopColor(st.color).opacity} />
                         ))}
                       </linearGradient>
                     )}

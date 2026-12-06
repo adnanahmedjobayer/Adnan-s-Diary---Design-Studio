@@ -17,7 +17,8 @@ import { getLibraryFonts, registerLibraryFonts } from './library/fonts/loadFonts
 import { registerAllUserFonts } from './utils/userLibrary';
 import { createAdpBlob, parseAdpFile } from './utils/adpHandler';
 import { saveAutoProject, loadAutoProject, clearAutoProject } from './utils/autoSave';
-import { registerCanvasSampler } from './utils/colorPalette';
+import { createFullBackupZip, restoreFullBackupZip } from './utils/backupManager';
+import { registerCanvasSampler } from './color/colorPalette';
 import { analyzeDesign } from './utils/designCoach';
 import {
   svgShapeToImage,
@@ -103,7 +104,7 @@ const INITIAL_LAYERS = [
   {
     id: 'l1',
     type: 'text',
-    text: 'নতুন ডিজাইন শুরু করুন...',
+    text: 'Start a new design...',
     font: getDefaultFont(),
     fontSize: 22,
     color: '#f8fafc',
@@ -120,6 +121,7 @@ export default function App() {
   const galleryInputRef = useRef(null);
   const stickerInputRef = useRef(null);
   const adpInputRef = useRef(null);
+  const backupInputRef = useRef(null);
 
   const [defaultThemes, setDefaultThemes] = useState(() => getDefaultThemeList());
   const [activeTab, setActiveTab] = useState(0);
@@ -155,6 +157,10 @@ export default function App() {
   const [watermark, setWatermark] = useState(DEFAULT_WATERMARK);
   const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
   const [coachOpen, setCoachOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const [adpNameModal, setAdpNameModal] = useState(null);
+  const [adpNameDraft, setAdpNameDraft] = useState('');
 
   const [exportModal, setExportModal] = useState(false);
   const [exportName, setExportName] = useState('');
@@ -214,6 +220,75 @@ export default function App() {
       });
     });
     return () => registerCanvasSampler(null);
+  }, []);
+
+  // প্রথমবার অ্যাপে ঢোকার ৫ মিনিট পর একবারই অফলাইন ডাউনলোড শুরু হবে
+  useEffect(() => {
+    if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
+
+    const DONE_KEY = 'adnans_offline_downloaded_v1';
+    const FIRST_ENTER_KEY = 'adnans_first_enter_ts_v1';
+    const DELAY_MS = 5 * 60 * 1000; // ৫ মিনিট
+
+    // একবার ডাউনলোড হয়ে গেলে ২য় বার আর কখনো ডাউনলোড হবে না
+    if (localStorage.getItem(DONE_KEY) === 'true') return;
+
+    let cancelled = false;
+    let timerId = null;
+
+    const onSwMessage = (event) => {
+      if (event.data?.type === 'OFFLINE_DOWNLOAD_DONE') {
+        localStorage.setItem(DONE_KEY, 'true');
+      }
+    };
+
+    const triggerDownload = async () => {
+      if (cancelled || localStorage.getItem(DONE_KEY) === 'true') return;
+      if (!navigator.onLine) {
+        window.addEventListener('online', triggerDownload, { once: true });
+        return;
+      }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sw = reg.active || navigator.serviceWorker.controller;
+        sw?.postMessage({ type: 'START_OFFLINE_DOWNLOAD' });
+      } catch {}
+    };
+
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+
+    const setup = async () => {
+      try {
+        await navigator.serviceWorker.register('/sw.js');
+
+        // ক্যাশে আগে থেকেই ডাউনলোড সম্পন্ন থাকলে আর ডাউনলোড করবে না
+        if ('caches' in window) {
+          const cachedDone = await caches.match('/__offline_download_done__');
+          if (cachedDone) {
+            localStorage.setItem(DONE_KEY, 'true');
+            return;
+          }
+        }
+
+        let firstEnter = Number(localStorage.getItem(FIRST_ENTER_KEY));
+        if (!firstEnter || Number.isNaN(firstEnter)) {
+          firstEnter = Date.now();
+          localStorage.setItem(FIRST_ENTER_KEY, String(firstEnter));
+        }
+
+        const remaining = Math.max(0, DELAY_MS - (Date.now() - firstEnter));
+        timerId = setTimeout(triggerDownload, remaining);
+      } catch {}
+    };
+
+    setup();
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+      window.removeEventListener('online', triggerDownload);
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
   }, []);
 
   useEffect(() => {
@@ -336,7 +411,9 @@ export default function App() {
           selectedLayer.color,
           selectedLayer.strokeEnabled ? (selectedLayer.strokeColor || '#ffffff') : null,
           selectedLayer.strokeEnabled ? (selectedLayer.strokeWidth ?? 2) : 0,
-          selectedLayer.customShape
+          selectedLayer.customShape,
+          Boolean(selectedLayer.strokeDash),
+          Boolean(selectedLayer.shapeFillOff)
         );
         const w = 600;
         const aspect = (selectedLayer.height || selectedLayer.width || 110) / (selectedLayer.width || 110);
@@ -347,7 +424,7 @@ export default function App() {
         off.getContext('2d').drawImage(img, 0, 0, w, h);
         setLayerCropSrc({ id: selectedLayer.id, src: off.toDataURL('image/png'), wasShape: true });
       } catch {
-        alert('শেপটি ক্রপ করার জন্য প্রস্তুত করা যায়নি');
+        alert('Unable to prepare shape for crop');
       }
     }
   };
@@ -356,9 +433,9 @@ export default function App() {
 
   const requestDelete = (message, onConfirm) => {
     setConfirmDialog({
-      title: 'ডিলিট কনফার্মেশন',
+      title: 'Confirm Delete',
       message,
-      confirmLabel: 'হ্যাঁ, ডিলিট করুন',
+      confirmLabel: 'Delete',
       confirmColor: '#e11d48',
       onConfirm
     });
@@ -371,9 +448,9 @@ export default function App() {
 
     return new Promise((resolve) => {
       requestConfirm({
-        title: 'লেয়ার মার্জ (Merge)',
-        message: `সিলেক্ট করা ${targetLayers.length}টি লেয়ারকে কি একসাথে একটি লেয়ারে পরিণত করতে চান?`,
-        confirmLabel: 'হ্যাঁ, মার্জ করুন',
+        title: 'Merge Layers',
+        message: `Merge ${targetLayers.length} selected layers into one image layer?`,
+        confirmLabel: 'Merge',
         confirmColor: '#0284c7',
         onCancel: () => resolve(false),
         onConfirm: async () => {
@@ -420,7 +497,7 @@ export default function App() {
             setSelectedId(mergedLayer.id);
             resolve(true);
           } catch (err) {
-            alert('মার্জ করতে সমস্যা হয়েছে: ' + (err?.message || ''));
+            alert('Merge failed: ' + (err?.message || ''));
             resolve(false);
           }
         }
@@ -431,7 +508,7 @@ export default function App() {
   const handleMultiDelete = (ids, onDone) => {
     const idSet = new Set(ids);
     if (!idSet.size) return;
-    requestDelete(`সিলেক্ট করা ${idSet.size}টি লেয়ার কি ডিলিট করতে চান?`, () => {
+    requestDelete(`Delete ${idSet.size} selected layers?`, () => {
       setLayers((prev) => prev.filter((l) => !idSet.has(l.id)));
       if (idSet.has(selectedId)) setSelectedId(null);
       onDone?.();
@@ -579,13 +656,17 @@ export default function App() {
       const loaded = await loadDefaultAdpTheme(theme.adpUrl);
       setBgConfig({ ...loaded.bg });
       if (loaded.canvasSize) setCanvasSize(loaded.canvasSize);
-      const cloned = loaded.layers.map((l) => ({ ...l, id: uid() }));
+      const cloned = loaded.layers.map((l) => ({
+        ...l,
+        ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
+        id: uid()
+      }));
       setLayers(cloned);
       const txt = cloned.find((l) => l.type === 'text');
       setSelectedId(txt ? txt.id : cloned[0]?.id || null);
       if (autoSaveEnabled) setHasAutoSavedWork(true);
     } catch (err) {
-      alert('থিম লোড করতে সমস্যা হয়েছে: ' + err.message);
+      alert('Failed to load theme: ' + err.message);
     }
   };
 
@@ -594,7 +675,11 @@ export default function App() {
       const loaded = await parseAdpFile(buffer);
       setBgConfig({ ...loaded.bg });
       if (loaded.canvasSize) setCanvasSize(loaded.canvasSize);
-      const cloned = loaded.layers.map((l) => ({ ...l, id: uid() }));
+      const cloned = loaded.layers.map((l) => ({
+        ...l,
+        ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
+        id: uid()
+      }));
       setLayers(cloned);
       const txt = cloned.find((l) => l.type === 'text');
       setSelectedId(txt ? txt.id : cloned[0]?.id || null);
@@ -646,7 +731,7 @@ export default function App() {
     const newLayer = {
       id: uid(),
       type: 'text',
-      text: 'নতুন বাংলা লেখা...',
+      text: 'New text layer...',
       font: getDefaultFont(),
       fontSize: 22,
       color: '#f8fafc',
@@ -716,7 +801,7 @@ export default function App() {
   };
 
   const handleDeleteCustomShape = (sh) => {
-    requestDelete(`"${sh.label}" শেপটি কি ডিলিট করতে চান?`, () => {
+    requestDelete(`Delete "${sh.label}" shape?`, () => {
       const next = userCustomShapes.filter((x) => x.id !== sh.id);
       setUserCustomShapes(next);
       try {
@@ -786,7 +871,7 @@ export default function App() {
 
   const handleDeleteSelected = () => {
     if (!selectedLayer) return;
-    requestDelete('সিলেক্ট করা লেয়ারটি কি ডিলিট করতে চান?', () => {
+    requestDelete('Delete selected layer?', () => {
       setLayers((prev) => prev.filter((l) => l.id !== selectedLayer.id));
       setSelectedId(null);
     });
@@ -848,7 +933,7 @@ export default function App() {
       const blob = await new Promise((resolve) =>
         canvas.toBlob(resolve, mime, isJpg ? exportQuality : undefined)
       );
-      if (!blob) throw new Error('ছবি তৈরি করা যায়নি');
+      if (!blob) throw new Error('Image render failed');
 
       const safeName = (exportName || `Adnans-Diary-${Date.now()}`)
         .trim()
@@ -861,40 +946,98 @@ export default function App() {
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       setExportModal(false);
     } catch (err) {
-      alert('ছবি সেভ করতে সমস্যা হয়েছে: ' + (err?.message || ''));
+      alert('Failed to save image: ' + (err?.message || ''));
     } finally {
       setExporting(false);
     }
   };
 
-  const handleExportAdp = async () => {
-    const rawName = window.prompt('থিমের নাম লিখুন (যেমন: nirob-obhiman):', `theme-${Date.now()}`);
-    if (!rawName) return false;
-    const safeName = rawName.trim().replace(/\s+/g, '-').toLowerCase();
-
-    const thumbCanvas = await renderCanvasToElement({
-      canvasSize,
-      bgConfig,
-      layers,
-      liveWidth: canvasRef.current?.clientWidth || previewW,
-      maxThumbDim: 330
+  const handleExportAdp = () => {
+    setAdpNameDraft(`theme-${Date.now()}`);
+    return new Promise((resolve) => {
+      setAdpNameModal({ resolve });
     });
-    const thumbBlob = await new Promise((resolve) => thumbCanvas.toBlob(resolve, 'image/png'));
-    const adpBlob = await createAdpBlob({
-      title: rawName.trim(),
-      bgConfig,
-      layers,
-      canvasSize,
-      thumbnailBlob: thumbBlob
-    });
+  };
 
-    const adpUrl = URL.createObjectURL(adpBlob);
-    const adpLink = document.createElement('a');
-    adpLink.download = `${safeName}.adp`;
-    adpLink.href = adpUrl;
-    adpLink.click();
-    setTimeout(() => URL.revokeObjectURL(adpUrl), 1000);
-    return true;
+  const confirmExportAdp = async () => {
+    if (!adpNameModal) return;
+    const { resolve } = adpNameModal;
+    const rawName = adpNameDraft.trim();
+    if (!rawName) return;
+    setAdpNameModal(null);
+
+    try {
+      const safeName = rawName.replace(/\s+/g, '-').toLowerCase();
+      const thumbCanvas = await renderCanvasToElement({
+        canvasSize,
+        bgConfig,
+        layers,
+        liveWidth: canvasRef.current?.clientWidth || previewW,
+        maxThumbDim: 330
+      });
+      const thumbBlob = await new Promise((resolveBlob) => thumbCanvas.toBlob(resolveBlob, 'image/png'));
+      const adpBlob = await createAdpBlob({
+        title: rawName,
+        bgConfig,
+        layers,
+        canvasSize,
+        thumbnailBlob: thumbBlob
+      });
+
+      const adpUrl = URL.createObjectURL(adpBlob);
+      const adpLink = document.createElement('a');
+      adpLink.download = `${safeName}.adp`;
+      adpLink.href = adpUrl;
+      adpLink.click();
+      setTimeout(() => URL.revokeObjectURL(adpUrl), 1000);
+      resolve(true);
+    } catch (err) {
+      alert('Export failed: ' + (err?.message || ''));
+      resolve(false);
+    }
+  };
+
+  const handleBackupData = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const blob = await createFullBackupZip();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = `Adnans-Diary-Backup-${Date.now()}.zip`;
+      link.href = url;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      alert('Backup failed: ' + (err?.message || ''));
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreFileChange = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    requestConfirm({
+      title: 'Restore Backup',
+      message: 'Restore custom fonts, stickers, backgrounds, styles, palettes, and watermark from this backup?',
+      confirmLabel: 'Restore',
+      confirmColor: '#0284c7',
+      onConfirm: async () => {
+        setBackupBusy(true);
+        try {
+          const res = await restoreFullBackupZip(file);
+          if (res?.watermark) setWatermark(res.watermark);
+          if (Array.isArray(res?.customShapes)) setUserCustomShapes(res.customShapes);
+          alert('Backup restored successfully');
+        } catch (err) {
+          alert('Restore failed: ' + (err?.message || ''));
+        } finally {
+          setBackupBusy(false);
+        }
+      }
+    });
   };
 
   const handleSaveWatermark = async (nextConfig) => {
@@ -915,6 +1058,7 @@ export default function App() {
       <input ref={galleryInputRef} type="file" accept="image/*" hidden onChange={(e) => handleAddMediaLayer(e, 'image')} />
       <input ref={stickerInputRef} type="file" accept="image/*" hidden onChange={(e) => handleAddMediaLayer(e, 'sticker')} />
       <input ref={adpInputRef} type="file" accept=".adp,.zip" hidden onChange={handleImportAdp} />
+      <input ref={backupInputRef} type="file" accept=".zip" hidden onChange={handleRestoreFileChange} />
 
       <TopBar
         onAddText={handleAddText}
@@ -932,6 +1076,9 @@ export default function App() {
         onSaveImage={handleOpenSaveModal}
         onFullscreenPreview={() => setFullscreenView(true)}
         onOpenAdp={() => adpInputRef.current?.click()}
+        onBackupData={handleBackupData}
+        onRestoreData={() => backupInputRef.current?.click()}
+        backupBusy={backupBusy}
         autoSaveEnabled={autoSaveEnabled}
         onToggleAutoSave={handleToggleAutoSave}
         watermarkEnabled={watermark.enabled}
@@ -1099,6 +1246,50 @@ export default function App() {
         />
       )}
 
+      {adpNameModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            adpNameModal.resolve(false);
+            setAdpNameModal(null);
+          }}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h4 style={{ marginBottom: 6 }}>Save Theme (.adp)</h4>
+            <input
+              type="text"
+              autoFocus
+              className="modal-textarea"
+              style={{ marginTop: 6, marginBottom: 12, padding: '8px 10px', fontSize: 13 }}
+              value={adpNameDraft}
+              onChange={(e) => setAdpNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') confirmExportAdp();
+              }}
+              placeholder="Theme name..."
+            />
+            <div className="modal-actions">
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  adpNameModal.resolve(false);
+                  setAdpNameModal(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                style={{ background: '#0284c7' }}
+                onClick={confirmExportAdp}
+              >
+                Save .adp
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirmDialog && (
         <div
           className="modal-backdrop"
@@ -1109,7 +1300,7 @@ export default function App() {
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h4 style={{ marginBottom: 6, color: confirmDialog.confirmColor === '#e11d48' ? '#fda4af' : '#38bdf8' }}>
-              {confirmDialog.title || 'নিশ্চিত করুন'}
+              {confirmDialog.title || 'Confirm'}
             </h4>
             <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
               {confirmDialog.message}
@@ -1122,7 +1313,7 @@ export default function App() {
                   setConfirmDialog(null);
                 }}
               >
-                না, থাক
+                Cancel
               </button>
               <button
                 className="btn-primary"
@@ -1133,7 +1324,7 @@ export default function App() {
                   await fn?.();
                 }}
               >
-                {confirmDialog.confirmLabel || 'হ্যাঁ'}
+                {confirmDialog.confirmLabel || 'OK'}
               </button>
             </div>
           </div>
@@ -1143,13 +1334,13 @@ export default function App() {
       {recoveryData && (
         <div className="modal-backdrop">
           <div className="modal-card">
-            <h4 style={{ marginBottom: 6 }}>অটো-সেভ করা প্রজেক্ট পাওয়া গেছে</h4>
+            <h4 style={{ marginBottom: 6 }}>Auto-Saved Project Found</h4>
             <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
-              আপনার আগের অসম্পূর্ণ প্রজেক্টটি অটো-সেভে সংরক্ষিত আছে। আপনি কি সেটি আবার চালু করে কাজ চালিয়ে যেতে চান?
+              Resume your previous unsaved design?
             </p>
             <div className="modal-actions">
-              <button className="btn-secondary" onClick={handleDeclineRecovery}>না, নতুন শুরু</button>
-              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={handleAcceptRecovery}>ওকে (চালু করুন)</button>
+              <button className="btn-secondary" onClick={handleDeclineRecovery}>Start Fresh</button>
+              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={handleAcceptRecovery}>Resume</button>
             </div>
           </div>
         </div>
@@ -1158,17 +1349,17 @@ export default function App() {
       {confirmThemeSwitch && (
         <div className="modal-backdrop" onClick={() => setConfirmThemeSwitch(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h4 style={{ marginBottom: 6 }}>চলমান প্রজেক্ট অটো-সেভে আছে!</h4>
+            <h4 style={{ marginBottom: 6 }}>Replace Current Project?</h4>
             <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
-              নতুন থিম চালু করলে বর্তমান ডিজাইনটি পরিবর্তিত হয়ে যাবে। আপনি কি নতুন থিম চালু করতে নিশ্চিত?
+              Loading a new theme will replace the current canvas.
             </p>
             <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
-              <button className="btn-secondary" onClick={() => setConfirmThemeSwitch(null)}>বাতিল</button>
+              <button className="btn-secondary" onClick={() => setConfirmThemeSwitch(null)}>Cancel</button>
               <button className="btn-secondary" style={{ borderColor: '#38bdf8', color: '#38bdf8' }} onClick={() => runConfirmedSwitch(true)}>
-                .adp সেভ করে চালু
+                Save .adp First
               </button>
               <button className="btn-primary" style={{ background: '#0284c7' }} onClick={() => runConfirmedSwitch(false)}>
-                নতুন থিম চালু
+                Load Theme
               </button>
             </div>
           </div>
@@ -1188,11 +1379,11 @@ export default function App() {
       {editModal && (
         <div className="modal-backdrop" onClick={() => setEditModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h4>বাংলা লেখা এডিট করুন</h4>
+            <h4>Edit Text</h4>
             <textarea rows={4} className="modal-textarea" value={editValue} onChange={(e) => setEditValue(e.target.value)} />
             <div className="modal-actions">
-              <button className="btn-secondary" onClick={() => setEditModal(false)}>বাতিল</button>
-              <button className="btn-primary" onClick={handleSaveEdit}>সেভ করুন</button>
+              <button className="btn-secondary" onClick={() => setEditModal(false)}>Cancel</button>
+              <button className="btn-primary" onClick={handleSaveEdit}>Save</button>
             </div>
           </div>
         </div>
@@ -1206,8 +1397,9 @@ export default function App() {
         onSelectLayer={handleSelectLayer}
         onUpdateLayer={updateLayer}
         onEditText={handleOpenEdit}
+        onDuplicateLayer={handleCopyLayer}
         onDeleteLayer={(l, title) =>
-          requestDelete(`"${title.slice(0, 25)}" লেয়ারটি কি ডিলিট করতে চান?`, () => {
+          requestDelete(`Delete "${title.slice(0, 25)}"?`, () => {
             setLayers((prev) => prev.filter((item) => item.id !== l.id));
             if (selectedId === l.id) setSelectedId(null);
           })

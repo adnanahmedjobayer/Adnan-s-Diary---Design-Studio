@@ -7,7 +7,30 @@ import {
 import { getLibraryFonts } from '../../library/fonts/loadFonts';
 import { deleteUserAsset, getUserAssets, saveUserFont } from '../../utils/userLibrary';
 import StepperSlider from './StepperSlider';
-import ColorPickerStrip from './ColorPickerStrip';
+import ColorPickerStrip from '../../color/ColorPickerStrip';
+
+function computeRelativeAlign(layerId, axis, edge) {
+  const canvasEl = document.querySelector('.canvas-box');
+  const layerEl = document.querySelector(`[data-layer-id="${layerId}"]`);
+  if (!canvasEl || !layerEl) {
+    if (edge === 'center') return axis === 'x' ? { x: 50 } : { y: 50 };
+    if (edge === 'start') return axis === 'x' ? { x: 16 } : { y: 14 };
+    return axis === 'x' ? { x: 84 } : { y: 86 };
+  }
+  const cRect = canvasEl.getBoundingClientRect();
+  const lRect = layerEl.getBoundingClientRect();
+  const halfW = Math.min(46, ((lRect.width / Math.max(1, cRect.width)) * 100) / 2);
+  const halfH = Math.min(46, ((lRect.height / Math.max(1, cRect.height)) * 100) / 2);
+  const margin = 3;
+  if (axis === 'x') {
+    if (edge === 'start') return { x: Number(Math.min(50, halfW + margin).toFixed(2)) };
+    if (edge === 'end') return { x: Number(Math.max(50, 100 - halfW - margin).toFixed(2)) };
+    return { x: 50 };
+  }
+  if (edge === 'start') return { y: Number(Math.min(50, halfH + margin).toFixed(2)) };
+  if (edge === 'end') return { y: Number(Math.max(50, 100 - halfH - margin).toFixed(2)) };
+  return { y: 50 };
+}
 
 export default function TextBasicTools({ tool, layer, updateLayer, onRequestDelete }) {
   const [step, setStep] = useState(2);
@@ -32,7 +55,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
           <button className="chip-btn" onClick={() => patch({ y: Math.min(98, layer.y + step) })}><ArrowDown size={14} /></button>
           <button className="chip-btn" onClick={() => patch({ x: Math.min(98, layer.x + step) })}><ArrowRight size={14} /></button>
         </div>
-        <StepperSlider label="মুভ স্পিড" value={step} min={1} max={10} onChange={setStep} />
+        <StepperSlider label="Speed" value={step} min={1} max={10} onChange={setStep} />
       </div>
     );
   }
@@ -41,12 +64,12 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
     return (
       <div className="px-editor-body">
         <div className="px-mini-grid">
-          <button className="chip-btn" onClick={() => patch({ x: 18 })}>বামে</button>
-          <button className="chip-btn" onClick={() => patch({ x: 50 })}>মাঝে (X)</button>
-          <button className="chip-btn" onClick={() => patch({ x: 82 })}>ডানে</button>
-          <button className="chip-btn" onClick={() => patch({ y: 15 })}>উপরে</button>
-          <button className="chip-btn" onClick={() => patch({ y: 50 })}>মাঝে (Y)</button>
-          <button className="chip-btn" onClick={() => patch({ y: 85 })}>নিচে</button>
+          <button className="chip-btn" onClick={() => patch(computeRelativeAlign(layer.id, 'x', 'start'))}>Left</button>
+          <button className="chip-btn" onClick={() => patch(computeRelativeAlign(layer.id, 'x', 'center'))}>Center X</button>
+          <button className="chip-btn" onClick={() => patch(computeRelativeAlign(layer.id, 'x', 'end'))}>Right</button>
+          <button className="chip-btn" onClick={() => patch(computeRelativeAlign(layer.id, 'y', 'start'))}>Top</button>
+          <button className="chip-btn" onClick={() => patch(computeRelativeAlign(layer.id, 'y', 'center'))}>Center Y</button>
+          <button className="chip-btn" onClick={() => patch(computeRelativeAlign(layer.id, 'y', 'end'))}>Bottom</button>
         </div>
       </div>
     );
@@ -57,16 +80,16 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
       <div className="px-editor-body">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <div style={{ flex: 1 }}>
-            <StepperSlider label="সাইজ" value={layer.fontSize} min={10} max={90} unit="px" onChange={(v) => patch({ fontSize: v })} />
+            <StepperSlider label="Size" value={layer.fontSize} min={10} max={90} unit="px" onChange={(v) => patch({ fontSize: v })} />
           </div>
           {layer.width && (
             <button
               className="chip-btn"
               style={{ padding: '4px 8px', fontSize: 10, marginTop: 6, borderColor: '#38bdf8', color: '#38bdf8' }}
               onClick={() => patch({ width: null })}
-              title="বক্সের প্রস্থ লেখার সাথে অটো-ফিট করুন"
+              title="Auto-fit width"
             >
-              অটো-ফিট
+              Auto-fit
             </button>
           )}
         </div>
@@ -77,8 +100,8 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
   if (tool === 'padding') {
     return (
       <div className="px-editor-body">
-        <StepperSlider label="ডানে-বামে" value={layer.paddingX ?? 0} min={0} max={40} unit="px" onChange={(v) => patch({ paddingX: v })} />
-        <StepperSlider label="উপরে-নিচে" value={layer.paddingY ?? 0} min={0} max={30} unit="px" onChange={(v) => patch({ paddingY: v })} />
+        <StepperSlider label="Pad X" value={layer.paddingX ?? 0} min={0} max={40} unit="px" onChange={(v) => patch({ paddingX: v })} />
+        <StepperSlider label="Pad Y" value={layer.paddingY ?? 0} min={0} max={30} unit="px" onChange={(v) => patch({ paddingY: v })} />
       </div>
     );
   }
@@ -134,17 +157,17 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
       <div className="px-editor-body">
         <div className="px-mini-grid">
           <label className="chip-btn active" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <Upload size={12} /> গ্যালারি থেকে টেক্সচার
+            <Upload size={12} /> Choose Texture
             <input type="file" accept="image/*" hidden onChange={handleTex} />
           </label>
           {layer.textureSrc && (
             <button className="chip-btn" onClick={() => patch({ textureSrc: null })} style={{ color: '#fda4af' }}>
-              <Trash2 size={12} /> মুছুন
+              <Trash2 size={12} /> Remove
             </button>
           )}
         </div>
         {layer.textureSrc && (
-          <StepperSlider label="স্কেল" value={layer.textureScale ?? 100} min={50} max={250} unit="%" onChange={(v) => patch({ textureScale: v })} />
+          <StepperSlider label="Scale" value={layer.textureScale ?? 100} min={50} max={250} unit="%" onChange={(v) => patch({ textureScale: v })} />
         )}
       </div>
     );
@@ -153,7 +176,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
   if (tool === 'opacity') {
     return (
       <div className="px-editor-body">
-        <StepperSlider label="অপাসিটি" value={Math.round((layer.opacity ?? 1) * 100)} min={5} max={100} unit="%" onChange={(v) => patch({ opacity: v / 100 })} />
+        <StepperSlider label="Opacity" value={Math.round((layer.opacity ?? 1) * 100)} min={5} max={100} unit="%" onChange={(v) => patch({ opacity: v / 100 })} />
       </div>
     );
   }
@@ -163,9 +186,9 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
       <div className="px-editor-body">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <div style={{ flex: 1 }}>
-            <StepperSlider label="রোটেট" value={layer.rotation ?? 0} min={-180} max={180} unit="°" onChange={(v) => patch({ rotation: v })} />
+            <StepperSlider label="Rotate" value={layer.rotation ?? 0} min={-180} max={180} unit="deg" onChange={(v) => patch({ rotation: v })} />
           </div>
-          <button className="chip-btn" style={{ padding: '4px 8px', fontSize: 11, marginTop: 6 }} onClick={() => patch({ rotation: 0 })}>0°</button>
+          <button className="chip-btn" style={{ padding: '4px 8px', fontSize: 11, marginTop: 6 }} onClick={() => patch({ rotation: 0 })}>0</button>
         </div>
       </div>
     );
@@ -181,7 +204,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
         setFontTab('user');
         patch({ font: saved.name });
       } catch {
-        alert('সঠিক .ttf বা .otf ফন্ট দিন');
+        alert('Invalid .ttf or .otf font file');
       } finally {
         e.target.value = '';
       }
@@ -193,7 +216,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
         await deleteUserAsset('fonts', item.id, item.name);
         setUserFonts((prev) => prev.filter((x) => x.id !== item.id));
       };
-      if (onRequestDelete) onRequestDelete(`"${item.name}" ফন্টটি কি ডিলিট করতে চান?`, run);
+      if (onRequestDelete) onRequestDelete(`Delete "${item.name}" font?`, run);
       else run();
     };
 
@@ -202,14 +225,14 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
         <div className="px-mini-grid" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
           <div style={{ display: 'flex', gap: 5 }}>
             <button className={`px-toggle-pill ${fontTab === 'default' ? 'on' : ''}`} onClick={() => setFontTab('default')}>
-              ডিফল্ট ({defaultFonts.length})
+              Default ({defaultFonts.length})
             </button>
             <button className={`px-toggle-pill ${fontTab === 'user' ? 'on' : ''}`} onClick={() => setFontTab('user')}>
-              আমার ফন্ট ({userFonts.length})
+              My Fonts ({userFonts.length})
             </button>
           </div>
           <label className="chip-btn" style={{ padding: '3px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Upload size={11} /> + ফোনের ফন্ট
+            <Upload size={11} /> + Add Font
             <input type="file" accept=".ttf,.otf,.woff,.woff2" hidden onChange={handlePhoneFont} />
           </label>
         </div>
@@ -221,7 +244,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
                 {f.name}
               </button>
             ))}
-            {defaultFonts.length === 0 && <span style={{ fontSize: 11, color: '#64748b' }}>src/library/fonts/-এ .ttf/.otf ফন্ট রাখুন।</span>}
+            {defaultFonts.length === 0 && <span style={{ fontSize: 11, color: '#64748b' }}>No default fonts found.</span>}
           </div>
         ) : (
           <div className="scroll-row">
@@ -236,7 +259,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
                 <span onClick={(e) => handleDelFont(e, f)} style={{ color: '#fda4af', display: 'inline-flex' }}><X size={12} /></span>
               </button>
             ))}
-            {userFonts.length === 0 && <span style={{ fontSize: 11, color: '#64748b' }}>আপনার লোড করা কোনো ফন্ট নেই।</span>}
+            {userFonts.length === 0 && <span style={{ fontSize: 11, color: '#64748b' }}>No custom fonts added.</span>}
           </div>
         )}
       </div>
@@ -260,7 +283,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
       <div className="px-editor-body">
         <div className="px-mini-grid" style={{ marginBottom: 4 }}>
           <button className={`px-toggle-pill ${layer.textBgEnabled ? 'on' : ''}`} onClick={() => patch({ textBgEnabled: !layer.textBgEnabled, textBgColor: layer.textBgColor || '#0f172a' })}>
-            {layer.textBgEnabled ? 'চালু' : 'বন্ধ'}
+            {layer.textBgEnabled ? 'Enabled' : 'Off'}
           </button>
         </div>
         {layer.textBgEnabled && (
@@ -270,7 +293,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
               solidValue={layer.textBgColor || '#0f172a'}
               onSelectSolid={(hex) => patch({ textBgColor: hex })}
             />
-            <StepperSlider label="রাউন্ড" value={layer.textBgRadius ?? 8} min={0} max={30} unit="px" onChange={(v) => patch({ textBgRadius: v })} />
+            <StepperSlider label="Radius" value={layer.textBgRadius ?? 8} min={0} max={30} unit="px" onChange={(v) => patch({ textBgRadius: v })} />
           </>
         )}
       </div>
@@ -294,7 +317,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
   if (tool === 'spacing') {
     return (
       <div className="px-editor-body">
-        <StepperSlider label="স্পেসিং" value={layer.letterSpacing ?? 0} min={-3} max={20} unit="px" onChange={(v) => patch({ letterSpacing: v })} />
+        <StepperSlider label="Spacing" value={layer.letterSpacing ?? 0} min={-3} max={20} unit="px" onChange={(v) => patch({ letterSpacing: v })} />
       </div>
     );
   }
@@ -302,7 +325,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
   if (tool === 'line-spacing') {
     return (
       <div className="px-editor-body">
-        <StepperSlider label="লাইন স্পেস" value={layer.lineHeight ?? 1.2} min={0.8} max={2.6} step={0.05} onChange={(v) => patch({ lineHeight: v })} />
+        <StepperSlider label="Line Space" value={layer.lineHeight ?? 1.2} min={0.8} max={2.6} step={0.05} onChange={(v) => patch({ lineHeight: v })} />
       </div>
     );
   }

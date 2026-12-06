@@ -1,4 +1,4 @@
-import { parseGradientCss } from '../utils/colorPalette';
+import { parseGradientCss } from '../color/colorPalette';
 import { drawPatternOnCanvas } from '../utils/patternMaker';
 import { resolveMoodFilter } from '../utils/moodFilters';
 

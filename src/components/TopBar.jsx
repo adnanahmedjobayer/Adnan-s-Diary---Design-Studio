@@ -3,8 +3,8 @@ import {
   Plus, Download, Quote, Undo2, Redo2, Grid3X3,
   Layers, Edit3, Trash2, Magnet, MoreVertical,
   Type, Sticker, Shapes, Brush, ImagePlus,
-  FileArchive, Image as ImageIcon, Maximize2, FolderOpen, CheckCircle2, Stamp,
-  ZoomIn, Sparkles
+  FileArchive, Image as ImageIcon, Maximize2, FolderOpen,
+  CheckCircle2, Stamp, ZoomIn, Sparkles, Upload
 } from 'lucide-react';
 
 export default function TopBar({
@@ -20,6 +20,9 @@ export default function TopBar({
   onSaveImage,
   onFullscreenPreview,
   onOpenAdp,
+  onBackupData,
+  onRestoreData,
+  backupBusy,
   autoSaveEnabled,
   onToggleAutoSave,
   watermarkEnabled,
@@ -75,7 +78,7 @@ export default function TopBar({
           <button
             className="icon-btn"
             style={{ position: 'relative' }}
-            title="স্মার্ট ডিজাইন গাইড (AI)"
+            title="Smart Design AI"
             onClick={() => {
               setOpenMenu(null);
               onOpenCoach?.();
@@ -88,7 +91,7 @@ export default function TopBar({
           <div className="topbar-dropdown-wrap">
             <button
               className={`icon-btn ${openMenu === 'add' ? 'active' : ''}`}
-              title="যোগ করুন"
+              title="Add"
               onClick={() => toggleMenu('add')}
             >
               <Plus size={17} />
@@ -97,19 +100,19 @@ export default function TopBar({
             {openMenu === 'add' && (
               <div className="topbar-dropdown-menu">
                 <button className="dropdown-item" onClick={() => runAction(onAddText)}>
-                  <Type size={15} /> <span>ফন্ট / টেক্সট</span>
+                  <Type size={15} /> <span>Text</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onAddSticker)}>
-                  <Sticker size={15} /> <span>স্টিকার</span>
+                  <Sticker size={15} /> <span>Sticker</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onOpenShapes)}>
-                  <Shapes size={15} /> <span>শেপ</span>
+                  <Shapes size={15} /> <span>Shape</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onStartDrawing)}>
-                  <Brush size={15} /> <span>ড্রোয়িং</span>
+                  <Brush size={15} /> <span>Draw</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onAddGalleryPhoto)}>
-                  <ImagePlus size={15} /> <span>গ্যালারি থেকে ফটো</span>
+                  <ImagePlus size={15} /> <span>From Gallery</span>
                 </button>
               </div>
             )}
@@ -117,7 +120,7 @@ export default function TopBar({
 
           <button
             className="icon-btn"
-            title="থিম / কোটস"
+            title="Themes"
             onClick={() => {
               setOpenMenu(null);
               onOpenQuotes();
@@ -129,7 +132,7 @@ export default function TopBar({
           <div className="topbar-dropdown-wrap">
             <button
               className={`icon-btn ${openMenu === 'save' ? 'active' : ''}`}
-              title="সেভ করুন"
+              title="Save"
               onClick={() => toggleMenu('save')}
             >
               <Download size={16} />
@@ -150,7 +153,7 @@ export default function TopBar({
           <div className="topbar-dropdown-wrap">
             <button
               className={`icon-btn ${openMenu === 'more' ? 'active' : ''}`}
-              title="আরও অপশন"
+              title="More"
               onClick={() => toggleMenu('more')}
             >
               <MoreVertical size={16} />
@@ -159,18 +162,26 @@ export default function TopBar({
             {openMenu === 'more' && (
               <div className="topbar-dropdown-menu">
                 <button className="dropdown-item" onClick={() => runAction(onFullscreenPreview)}>
-                  <Maximize2 size={15} /> <span>ফুল স্ক্রিন ভিউ</span>
+                  <Maximize2 size={15} /> <span>Fullscreen View</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onOpenAdp)}>
                   <FolderOpen size={15} /> <span>Open .adp</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onOpenWatermark)}>
                   <Stamp size={15} color={watermarkEnabled ? '#38bdf8' : '#94a3b8'} />
-                  <span>ওয়াটারমার্ক: {watermarkEnabled ? 'চালু' : 'বন্ধ'}</span>
+                  <span>Watermark: {watermarkEnabled ? 'On' : 'Off'}</span>
                 </button>
                 <button className="dropdown-item" onClick={() => runAction(onToggleAutoSave)}>
                   <CheckCircle2 size={15} color={autoSaveEnabled ? '#38bdf8' : '#64748b'} />
-                  <span>অটো সেভ: {autoSaveEnabled ? 'চালু' : 'বন্ধ'}</span>
+                  <span>Auto Save: {autoSaveEnabled ? 'On' : 'Off'}</span>
+                </button>
+                <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onBackupData)}>
+                  <FileArchive size={15} color="#38bdf8" />
+                  <span>{backupBusy ? 'Working...' : 'Backup Data (.zip)'}</span>
+                </button>
+                <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onRestoreData)}>
+                  <Upload size={15} color="#86efac" />
+                  <span>Restore Backup</span>
                 </button>
               </div>
             )}
@@ -186,7 +197,7 @@ export default function TopBar({
             disabled={!editEnabled}
             style={{ opacity: editEnabled ? 1 : 0.45 }}
           >
-            <Edit3 size={12} /> এডিট
+            <Edit3 size={12} /> Edit
           </button>
           <button
             className="btn-del"
@@ -223,7 +234,7 @@ export default function TopBar({
             className={`icon-btn ${zoomMode || isZoomed ? 'active' : ''}`}
             style={{ width: 26, height: 26 }}
             onClick={onToggleZoomMode}
-            title="জুম মোড (1x–100x)"
+            title="Zoom Mode"
           >
             <ZoomIn size={13} />
           </button>
@@ -231,7 +242,7 @@ export default function TopBar({
           <button
             className={`badge-btn ${magnetOn ? 'active' : ''}`}
             onClick={() => setMagnetOn(!magnetOn)}
-            title="ম্যাগনেট স্ন্যাপ"
+            title="Magnet Snap"
           >
             <Magnet size={12} />
           </button>
@@ -239,7 +250,7 @@ export default function TopBar({
           <button
             className={`badge-btn ${gridOn ? 'active' : ''}`}
             onClick={() => setGridOn(!gridOn)}
-            title="গ্রিড"
+            title="Grid"
           >
             <Grid3X3 size={12} />
           </button>
