@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RotateCw, Check, X, Eraser, Minus, Plus, RotateCcw, ArrowDownRight } from 'lucide-react';
+import { RotateCw, Check, X, Eraser, Minus, Plus, RotateCcw, ArrowDownRight, Move } from 'lucide-react';
 import { getTextNaturalMaxWidth, TextLayerContent } from '../utils/textRenderer';
 import { getPatternCssStyle } from '../utils/patternMaker';
 import { hasBgTransparency, parseGradientCss, splitSvgStopColor } from '../color/colorPalette';
@@ -29,6 +29,7 @@ export const renderShapeSVG = (
     width: '100%',
     height: '100%',
     viewBox: '0 0 100 100',
+    preserveAspectRatio: 'none',
     style: { opacity, display: 'block', overflow: 'visible' }
   };
 
@@ -126,8 +127,7 @@ export const renderShapeSVG = (
         strokeDasharray={isDashed ? '6 4' : undefined}
         strokeLinecap="round"
         strokeLinejoin="round"
-      />,
-      { preserveAspectRatio: 'none' }
+      />
     );
   }
 
@@ -143,6 +143,86 @@ export const renderShapeSVG = (
   const solidFill = shapeFillOff ? 'none' : fillCol;
 
   switch (shapeId) {
+    case 'rect-solid':
+      return wrapSvg(
+        <rect x="6" y="6" width="88" height="88" rx="14" fill={solidFill} {...extraStroke} />
+      );
+    case 'circle-solid':
+      return wrapSvg(
+        <circle cx="50" cy="50" r="44" fill={solidFill} {...extraStroke} />
+      );
+    case 'triangle-solid':
+      return wrapSvg(
+        <polygon points="50,6 94,90 6,90" fill={solidFill} strokeLinejoin="round" {...extraStroke} />
+      );
+    case 'soft-blob':
+      return wrapSvg(
+        <path d="M55 8 C78 6 93 25 91 49 C89 74 72 93 48 92 C23 91 6 72 8 47 C10 22 31 10 55 8 Z" fill={solidFill} {...extraStroke} />
+      );
+    case 'brush-stroke':
+      return wrapSvg(
+        <path d="M6 34 Q25 22 50 28 T94 30 L91 68 Q68 76 46 69 T9 66 Z" fill={solidFill} strokeLinejoin="round" {...extraStroke} />
+      );
+    case 'tape-strip':
+      return wrapSvg(
+        <path d="M6 26 L94 26 L88 38 L94 50 L88 62 L94 74 L6 74 L12 62 L6 50 L12 38 Z" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.72} stroke={borderCol} strokeWidth={getW(1.8)} {...dashProps} />
+      );
+    case 'polaroid-frame':
+      return wrapSvg(
+        <>
+          <rect x="8" y="6" width="84" height="88" rx="4" fill="none" stroke={borderCol} strokeWidth={getW(3)} {...dashProps} />
+          <rect x="16" y="14" width="68" height="54" rx="2" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.16} stroke={borderCol} strokeWidth="1.5" />
+        </>
+      );
+    case 'speech-bubble':
+      return wrapSvg(
+        <path d="M10 14 H90 A6 6 0 0 1 96 20 V66 A6 6 0 0 1 90 72 H38 L22 88 V72 H10 A6 6 0 0 1 4 66 V20 A6 6 0 0 1 10 14 Z" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.25} stroke={borderCol} strokeWidth={getW(2.8)} strokeLinejoin="round" {...dashProps} />
+      );
+    case 'bookmark-ribbon':
+      return wrapSvg(
+        <path d="M20 8 H80 V92 L50 72 L20 92 Z" fill={solidFill} strokeLinejoin="round" {...extraStroke} />
+      );
+    case 'star-burst':
+      return wrapSvg(
+        <polygon points="50,4 59,18 75,11 75,27 91,31 82,45 94,58 78,65 82,82 65,80 58,95 46,82 31,91 30,74 12,75 20,59 6,48 21,39 14,22 31,24 37,7 49,18" fill={solidFill} strokeLinejoin="round" {...extraStroke} />
+      );
+    case 'islamic-arch':
+      return wrapSvg(
+        <path d="M14 94 V48 C14 26 32 14 50 6 C68 14 86 26 86 48 V94 H74 V50 C74 34 62 24 50 18 C38 24 26 34 26 50 V94 Z" fill={solidFill} {...extraStroke} />
+      );
+    case 'floral-corner':
+      return wrapSvg(
+        <>
+          <path d="M10 90 V24 Q10 10 24 10 H90" fill="none" stroke={borderCol} strokeWidth={getW(3)} strokeLinecap="round" {...dashProps} />
+          <circle cx="24" cy="24" r="6" fill={solidFill} {...extraStroke} />
+          <path d="M24 38 Q36 36 38 24" fill="none" stroke={borderCol} strokeWidth={getW(2)} {...dashProps} />
+        </>
+      );
+    case 'butterfly':
+      return wrapSvg(
+        <>
+          <path d="M50 42 C36 14 8 14 14 44 C18 60 36 56 50 52 C64 56 82 60 86 44 C92 14 64 14 50 42 Z" fill={solidFill} {...extraStroke} />
+          <path d="M50 52 C36 58 20 74 28 84 C36 90 46 74 50 60 C54 74 64 90 72 84 C80 74 64 58 50 52 Z" fill={solidFill} opacity="0.82" {...extraStroke} />
+        </>
+      );
+    case 'sun-rays':
+      return wrapSvg(
+        <>
+          <circle cx="50" cy="50" r="22" fill={solidFill} {...extraStroke} />
+          <path d="M50 6 V18 M50 82 V94 M6 50 H18 M82 50 H94 M19 19 L28 28 M72 72 L81 81 M81 19 L72 28 M28 72 L19 81" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" {...dashProps} />
+        </>
+      );
+    case 'arrow-right':
+      return wrapSvg(
+        <path d="M8 38 H56 V18 L92 50 L56 82 V62 H8 Z" fill={solidFill} strokeLinejoin="round" {...extraStroke} />
+      );
+    case 'sparkle-duo':
+      return wrapSvg(
+        <>
+          <path d="M40 12 L46 38 L72 44 L46 50 L40 76 L34 50 L8 44 L34 38 Z" fill={solidFill} {...extraStroke} />
+          <path d="M76 14 L79 26 L91 29 L79 32 L76 44 L73 32 L61 29 L73 26 Z" fill={solidFill} {...extraStroke} />
+        </>
+      );
     case 'divider-flower':
       return wrapSvg(
         <>
@@ -157,18 +237,15 @@ export const renderShapeSVG = (
         <>
           <rect x="4" y="4" width="92" height="92" rx="12" fill="none" stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
           <rect x="9" y="9" width="82" height="82" rx="8" fill="none" stroke={borderCol} strokeWidth="1" strokeDasharray="4 3" />
-        </>,
-        { preserveAspectRatio: 'none' }
+        </>
       );
     case 'corner-bracket':
       return wrapSvg(
-        <path d="M5 25 L5 5 L25 5 M75 5 L95 5 L95 25 M95 75 L95 95 L75 95 M25 95 L5 95 L5 75" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" {...dashProps} />,
-        { preserveAspectRatio: 'none' }
+        <path d="M5 25 L5 5 L25 5 M75 5 L95 5 L95 25 M95 75 L95 95 L75 95 M25 95 L5 95 L5 75" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" {...dashProps} />
       );
     case 'glass-card':
       return wrapSvg(
-        <rect x="2" y="2" width="96" height="96" rx="16" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.16} stroke={borderCol} strokeWidth={getW(2)} {...dashProps} />,
-        { preserveAspectRatio: 'none' }
+        <rect x="2" y="2" width="96" height="96" rx="16" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.16} stroke={borderCol} strokeWidth={getW(2)} {...dashProps} />
       );
     case 'heart-outline':
       return wrapSvg(
@@ -192,8 +269,7 @@ export const renderShapeSVG = (
       );
     case 'ribbon-banner':
       return wrapSvg(
-        <path d="M10 30 L90 30 L82 50 L90 70 L10 70 L18 50 Z" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.25} stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />,
-        { preserveAspectRatio: 'none' }
+        <path d="M10 30 L90 30 L82 50 L90 70 L10 70 L18 50 Z" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.25} stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
       );
     case 'circle-ring':
       return wrapSvg(
@@ -221,8 +297,7 @@ export const renderShapeSVG = (
       );
     case 'arch-window':
       return wrapSvg(
-        <path d="M12 95 L12 45 A38 38 0 0 1 88 45 L88 95 Z" fill="none" stroke={borderCol} strokeWidth={getW(3)} {...dashProps} />,
-        { preserveAspectRatio: 'none' }
+        <path d="M12 95 L12 45 A38 38 0 0 1 88 45 L88 95 Z" fill="none" stroke={borderCol} strokeWidth={getW(3)} {...dashProps} />
       );
     case 'underline-wave':
       return wrapSvg(
@@ -245,8 +320,7 @@ export const renderShapeSVG = (
       );
     case 'pill-tag':
       return wrapSvg(
-        <rect x="5" y="25" width="90" height="50" rx="25" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.22} stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />,
-        { preserveAspectRatio: 'none' }
+        <rect x="5" y="25" width="90" height="50" rx="25" fill={solidFill} fillOpacity={shapeFillOff ? 0 : 0.22} stroke={borderCol} strokeWidth={getW(2.5)} {...dashProps} />
       );
     case 'crown-minimal':
     default:
@@ -324,12 +398,14 @@ export function ObjectLayerContent({ layer }) {
   const colEnabled = Boolean(isMedia && layer.colorizeEnabled && layer.colorizeColor);
   const colIntensity = Math.max(0, Math.min(1, (layer.colorizeIntensity ?? 100) / 100));
   const hideBaseImg = colEnabled && colIntensity >= 0.99;
+  const hasCustomH = Boolean(layer.height);
 
   const content = isMedia ? (
     <div
       style={{
         position: 'relative',
         width: '100%',
+        height: hasCustomH ? '100%' : 'auto',
         opacity: layer.opacity ?? 1,
         borderRadius: layer.borderRadius ? `${layer.borderRadius}px` : 0,
         overflow: layer.borderRadius ? 'hidden' : 'visible',
@@ -342,7 +418,8 @@ export function ObjectLayerContent({ layer }) {
         draggable={false}
         style={{
           width: '100%',
-          height: 'auto',
+          height: hasCustomH ? '100%' : 'auto',
+          objectFit: hasCustomH ? 'fill' : undefined,
           opacity: hideBaseImg ? 0 : 1,
           display: 'block',
           pointerEvents: 'none'
@@ -454,6 +531,9 @@ export default function CanvasArea({
   selectedId,
   setSelectedId,
   updateLayer,
+  onBatchUpdateLayers,
+  groupIds = [],
+  onExitGroupMove,
   onDoubleClickText,
   gridOn,
   magnetOn,
@@ -474,6 +554,9 @@ export default function CanvasArea({
   const [guides, setGuides] = useState(EMPTY_GUIDES);
   const [hud, setHud] = useState(null);
   const [avail, setAvail] = useState({ w: 340, h: 340 });
+
+  const isGroupMode = !zoomMode && !drawMode && Array.isArray(groupIds) && groupIds.length >= 2;
+  const groupSet = new Set(groupIds || []);
 
   const wsPointers = useRef(new Map());
   const wsGesture = useRef({
@@ -529,6 +612,13 @@ export default function CanvasArea({
   const bgMood = !bgConfig.transparent
     ? resolveMoodFilter(bgConfig.moodFilter)
     : { filterParts: [], tintCss: null, blendMode: 'normal' };
+  const bgFilterParts = [...bgMood.filterParts];
+  if (bgConfig.brightness !== undefined && bgConfig.brightness !== 100) {
+    bgFilterParts.push(`brightness(${bgConfig.brightness}%)`);
+  }
+  if (bgConfig.contrast !== undefined && bgConfig.contrast !== 100) {
+    bgFilterParts.push(`contrast(${bgConfig.contrast}%)`);
+  }
   const showChecker =
     bgConfig.transparent || (!bgConfig.useImage && hasBgTransparency(bgConfig.gradient));
 
@@ -715,8 +805,35 @@ export default function CanvasArea({
     });
   };
 
+  const startGroupDrag = (e) => {
+    if (!isGroupMode || !canvasRef.current) return;
+    e.stopPropagation();
+    const rect = canvasRef.current.getBoundingClientRect();
+    const targets = layers.filter((l) => groupSet.has(l.id) && !l.locked);
+    if (!targets.length) return;
+    const origPositions = targets.map((l) => ({ id: l.id, x: l.x, y: l.y }));
+    const xs = origPositions.map((p) => p.x);
+    const ys = origPositions.map((p) => p.y);
+    dragInfo.current = {
+      mode: 'group-move',
+      startX: e.clientX,
+      startY: e.clientY,
+      rect,
+      origPositions,
+      origCenterX: (Math.min(...xs) + Math.max(...xs)) / 2,
+      origCenterY: (Math.min(...ys) + Math.max(...ys)) / 2
+    };
+    lastSnapKeyRef.current = '';
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
   const handlePointerDown = (e, layer, mode = 'move') => {
-    if (zoomMode || drawMode || layer.locked) return;
+    if (zoomMode || drawMode) return;
+    if (isGroupMode) {
+      startGroupDrag(e);
+      return;
+    }
+    if (layer.locked) return;
     e.stopPropagation();
     setSelectedId(layer.id);
     const rect = canvasRef.current.getBoundingClientRect();
@@ -724,7 +841,7 @@ export default function CanvasArea({
     const domW = layerEl?.offsetWidth || layer.width || 110;
     const domH = layer.type === 'shape'
       ? (layer.height || layer.width || 110)
-      : (layerEl?.offsetHeight || 60);
+      : (layer.height || layerEl?.offsetHeight || 60);
 
     const isText = layer.type === 'text';
     const isCurvedText = isText && Math.abs(layer.curve ?? 0) > 1;
@@ -745,6 +862,7 @@ export default function CanvasArea({
       origY: layer.y,
       origW: startW,
       hasManualWidth: Boolean(layer.width),
+      hasManualHeight: Boolean(layer.height),
       origH: domH,
       origFontSize: layer.fontSize || 22,
       origRot: layer.rotation || 0,
@@ -764,6 +882,48 @@ export default function CanvasArea({
     if (!d || zoomMode) return;
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
+
+    if (d.mode === 'group-move') {
+      let dxPct = (dx / d.rect.width) * 100;
+      let dyPct = (dy / d.rect.height) * 100;
+      const vLines = [];
+      const hLines = [];
+
+      if (magnetOn) {
+        if (Math.abs(d.origCenterX + dxPct - 50) <= 1.8) {
+          dxPct = 50 - d.origCenterX;
+          vLines.push({ pos: 50, kind: 'center' });
+        }
+        if (Math.abs(d.origCenterY + dyPct - 50) <= 1.8) {
+          dyPct = 50 - d.origCenterY;
+          hLines.push({ pos: 50, kind: 'center' });
+        }
+      }
+
+      const snapKey = `${vLines.length}:${hLines.length}`;
+      if (magnetOn && (vLines.length || hLines.length) && snapKey !== lastSnapKeyRef.current) {
+        triggerHapticTick();
+      }
+      lastSnapKeyRef.current = snapKey;
+
+      const updates = {};
+      for (const p of d.origPositions) {
+        updates[p.id] = {
+          x: Number(Math.max(2, Math.min(98, p.x + dxPct)).toFixed(2)),
+          y: Number(Math.max(2, Math.min(98, p.y + dyPct)).toFixed(2))
+        };
+      }
+      setGuides({ vLines, hLines, spacing: [] });
+      setHud({
+        type: 'move',
+        x: Math.round(d.origCenterX + dxPct),
+        y: Math.round(d.origCenterY + dyPct),
+        snapped: vLines.length > 0 || hLines.length > 0,
+        matched: vLines.length > 0 || hLines.length > 0
+      });
+      onBatchUpdateLayers?.(updates);
+      return;
+    }
 
     if (d.mode === 'move') {
       const rawX = Math.max(2, Math.min(98, d.origX + (dx / d.rect.width) * 100));
@@ -822,9 +982,18 @@ export default function CanvasArea({
         updateLayer(d.id, { width: nextW, height: nextH });
         setHud({ type: 'scale', text: `${nextW} x ${nextH}` });
       } else {
-        const nextW = Math.max(24, Math.min(maxDim, Math.round(d.origW * rawFactor)));
-        updateLayer(d.id, { width: nextW });
-        setHud({ type: 'scale', text: `W: ${nextW}px` });
+        const minF = 24 / d.origW;
+        const maxF = maxDim / Math.max(d.origW, d.origH);
+        const f = Math.max(minF, Math.min(maxF, rawFactor));
+        const nextW = Math.round(d.origW * f);
+        if (d.hasManualHeight) {
+          const nextH = Math.max(20, Math.round(d.origH * f));
+          updateLayer(d.id, { width: nextW, height: nextH });
+          setHud({ type: 'scale', text: `${nextW} x ${nextH}` });
+        } else {
+          updateLayer(d.id, { width: nextW });
+          setHud({ type: 'scale', text: `W: ${nextW}px` });
+        }
       }
     } else if (d.mode === 'width-r' || d.mode === 'width-l') {
       const rad = ((d.origRot || 0) * Math.PI) / 180;
@@ -842,10 +1011,17 @@ export default function CanvasArea({
           setHud({ type: 'size', text: `Wrap: ${rawW}px` });
         }
       } else {
-        const nextW = Math.max(24, Math.min(Math.round(boxW * 1.5), Math.round(d.origW + delta)));
+        const nextW = Math.max(20, Math.min(Math.round(boxW * 1.5), Math.round(d.origW + delta)));
         updateLayer(d.id, { width: nextW });
         setHud({ type: 'size', text: `W: ${nextW}px` });
       }
+    } else if (d.mode === 'height-t' || d.mode === 'height-b') {
+      const rad = ((d.origRot || 0) * Math.PI) / 180;
+      const projY = -dx * Math.sin(rad) + dy * Math.cos(rad);
+      const deltaH = (d.mode === 'height-b' ? projY * 2 : -projY * 2) / (d.origZoom || 1);
+      const nextH = Math.max(20, Math.min(Math.round(boxH * 1.5), Math.round(d.origH + deltaH)));
+      updateLayer(d.id, { height: nextH });
+      setHud({ type: 'size', text: `H: ${nextH}px` });
     } else if (d.mode === 'rotate') {
       const layer = layers.find((l) => l.id === d.id);
       if (!layer) return;
@@ -890,10 +1066,33 @@ export default function CanvasArea({
         applyZoom(zoom * factor);
       }}
       onClick={() => {
-        if (!zoomMode && !drawMode) setSelectedId(null);
+        if (!zoomMode && !drawMode && !isGroupMode) setSelectedId(null);
       }}
     >
       <CanvasSmartHud hud={hud} magnetOn={magnetOn} />
+
+      {isGroupMode && (
+        <div
+          className="canvas-zoom-hud"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="canvas-zoom-bar" style={{ width: 'auto', padding: '5px 10px', gap: 10 }}>
+            <Move size={13} color="#38bdf8" />
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#e2e8f0' }}>
+              Group ({groupIds.length}) - Drag to Move
+            </span>
+            <button
+              type="button"
+              className="canvas-zoom-btn"
+              style={{ background: '#0284c7', borderColor: '#38bdf8', width: 'auto', borderRadius: 999, padding: '0 9px', gap: 4, fontSize: 11, fontWeight: 700 }}
+              onClick={onExitGroupMove}
+            >
+              <Check size={12} /> Done
+            </button>
+          </div>
+        </div>
+      )}
 
       {zoomMode && (
         <div
@@ -959,6 +1158,9 @@ export default function CanvasArea({
           transition: wsGesture.current.mode ? 'none' : 'transform 0.08s ease-out',
           pointerEvents: zoomMode ? 'none' : undefined
         }}
+        onPointerDown={(e) => {
+          if (isGroupMode) startGroupDrag(e);
+        }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
@@ -969,7 +1171,7 @@ export default function CanvasArea({
               position: 'absolute',
               inset: 0,
               background: bgConfig.gradient,
-              filter: bgMood.filterParts.length ? bgMood.filterParts.join(' ') : 'none',
+              filter: bgFilterParts.length ? bgFilterParts.join(' ') : 'none',
               pointerEvents: 'none'
             }}
           >
@@ -980,7 +1182,7 @@ export default function CanvasArea({
                 className="canvas-bg-img"
                 style={{
                   opacity: bgConfig.imageOpacity ?? 0.65,
-                  filter: `brightness(${bgConfig.brightness ?? 85}%) contrast(${bgConfig.contrast ?? 110}%) blur(${bgConfig.blur ?? 0}px)`
+                  filter: `blur(${bgConfig.blur ?? 0}px)`
                 }}
               />
             )}
@@ -1007,8 +1209,15 @@ export default function CanvasArea({
 
         {layers.map((layer, index) => {
           if (layer.visible === false) return null;
-          const isSelected = !drawMode && layer.id === selectedId;
+          const isGrouped = isGroupMode && groupSet.has(layer.id);
+          const isSelected = !drawMode && !isGroupMode && layer.id === selectedId;
           const isCurvedText = layer.type === 'text' && Math.abs(layer.curve ?? 0) > 1;
+          const layerHeightStyle =
+            layer.type === 'shape'
+              ? `${layer.height || layer.width}px`
+              : layer.type !== 'text' && layer.height
+              ? `${layer.height}px`
+              : 'auto';
 
           return (
             <div
@@ -1020,7 +1229,7 @@ export default function CanvasArea({
               }}
               onPointerDown={(e) => handlePointerDown(e, layer, 'move')}
               onDoubleClick={(e) => {
-                if (zoomMode) return;
+                if (zoomMode || isGroupMode) return;
                 e.stopPropagation();
                 if (!layer.locked && layer.type === 'text') onDoubleClickText(layer);
               }}
@@ -1030,8 +1239,9 @@ export default function CanvasArea({
                 width: layer.type === 'text'
                   ? (isCurvedText && layer.width ? `${layer.width}px` : 'max-content')
                   : `${layer.width}px`,
-                height: layer.type === 'shape' ? `${layer.height || layer.width}px` : 'auto',
+                height: layerHeightStyle,
                 transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
+                outline: isGrouped ? '1.5px dashed #38bdf8' : undefined,
                 zIndex: index + 1
               }}
             >
@@ -1059,6 +1269,18 @@ export default function CanvasArea({
                       if (layer.type === 'text') updateLayer(layer.id, { width: null });
                     }}
                   />
+                  {layer.type !== 'text' && (
+                    <>
+                      <div
+                        className="handle-height-t"
+                        onPointerDown={(e) => handlePointerDown(e, layer, 'height-t')}
+                      />
+                      <div
+                        className="handle-height-b"
+                        onPointerDown={(e) => handlePointerDown(e, layer, 'height-b')}
+                      />
+                    </>
+                  )}
                   <div
                     className="handle-scale-br"
                     title="Resize"

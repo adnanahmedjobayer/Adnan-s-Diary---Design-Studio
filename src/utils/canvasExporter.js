@@ -150,7 +150,7 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
       mImg.src = layer.src;
       await mImg.decode();
       const mRatio = (mImg.naturalHeight || 1) / (mImg.naturalWidth || 1);
-      h = w * mRatio;
+      h = layer.height ? layer.height * scale : w * mRatio;
 
       const needsOffscreen = Boolean(
         (layer.borderRadius && layer.borderRadius > 0) ||
@@ -363,7 +363,10 @@ export async function renderCanvasToElement({
     }
   } else {
     const bgMood = resolveMoodFilter(bgConfig.moodFilter);
-    const bgCan = bgMood.filterParts.length ? document.createElement('canvas') : canvas;
+    const bgFilterParts = [...bgMood.filterParts];
+    if (bgConfig.brightness !== undefined && bgConfig.brightness !== 100) bgFilterParts.push(`brightness(${bgConfig.brightness}%)`);
+    if (bgConfig.contrast !== undefined && bgConfig.contrast !== 100) bgFilterParts.push(`contrast(${bgConfig.contrast}%)`);
+    const bgCan = bgFilterParts.length ? document.createElement('canvas') : canvas;
     if (bgCan !== canvas) {
       bgCan.width = outW;
       bgCan.height = outH;
@@ -383,7 +386,7 @@ export async function renderCanvasToElement({
         await img.decode();
         bCtx.save();
         bCtx.globalAlpha = bgConfig.imageOpacity ?? 0.65;
-        bCtx.filter = `brightness(${bgConfig.brightness ?? 85}%) contrast(${bgConfig.contrast ?? 110}%) blur(${(bgConfig.blur ?? 0) * scale}px)`;
+        bCtx.filter = `blur(${(bgConfig.blur ?? 0) * scale}px)`;
         const imgRatio = (img.naturalWidth || 1) / (img.naturalHeight || 1);
         const outRatio = outW / outH;
         let dw = outW, dh = outH, dx = 0, dy = 0;
@@ -405,7 +408,7 @@ export async function renderCanvasToElement({
 
     if (bgCan !== canvas) {
       ctx.save();
-      ctx.filter = bgMood.filterParts.join(' ');
+      ctx.filter = bgFilterParts.join(' ');
       ctx.drawImage(bgCan, 0, 0);
       ctx.restore();
     }

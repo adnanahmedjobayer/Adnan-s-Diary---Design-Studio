@@ -13,13 +13,23 @@ function offlinePwaPlugin() {
     configResolved(config) {
       outDir = path.resolve(config.root, config.build.outDir || 'dist');
     },
+    transformIndexHtml(html) {
+      let out = html;
+      if (!out.includes('manifest.webmanifest')) {
+        out = out.replace('</head>', '  <link rel="manifest" href="/manifest.webmanifest" />\n  </head>');
+      }
+      if (!out.includes('name="theme-color"')) {
+        out = out.replace('</head>', '  <meta name="theme-color" content="#141e30" />\n  </head>');
+      }
+      return out;
+    },
     closeBundle() {
       if (!fs.existsSync(outDir)) return;
 
       const manifest = {
-        name: 'PixelLab',
-        short_name: 'PixelLab',
-        description: 'Offline-ready creative editor',
+        name: "Adnan's Diary",
+        short_name: "Adnan's Diary",
+        description: 'Offline creative quote and graphic editor',
         theme_color: '#141e30',
         background_color: '#0b0e14',
         display: 'standalone',
@@ -50,8 +60,11 @@ function offlinePwaPlugin() {
       };
 
       const allFiles = Array.from(new Set(['/', ...walk(outDir)]));
-      const coreUrls = allFiles.filter((u) => /\.(html|js|css|webmanifest)$/i.test(u) || u === '/');
-      const assetUrls = allFiles.filter((u) => !coreUrls.includes(u));
+      const isAiChunk = (u) => /vendor-ai/i.test(u);
+      const coreUrls = allFiles.filter(
+        (u) => (!isAiChunk(u) && /\.(html|js|css|webmanifest)$/i.test(u)) || u === '/'
+      );
+      const assetUrls = allFiles.filter((u) => !coreUrls.includes(u) && !isAiChunk(u));
 
       const hash = crypto
         .createHash('md5')
@@ -60,7 +73,7 @@ function offlinePwaPlugin() {
         .slice(0, 10);
 
       const swCode = [
-        "const CACHE_NAME = 'pixellab-offline-" + hash + "';",
+        "const CACHE_NAME = 'adnans-offline-" + hash + "';",
         "const DONE_FLAG_URL = '/__offline_download_done__';",
         'const CORE_URLS = ' + JSON.stringify(coreUrls) + ';',
         'const ASSET_URLS = ' + JSON.stringify(assetUrls) + ';',
@@ -83,10 +96,10 @@ function offlinePwaPlugin() {
         '  }',
         '}',
         '',
-        'async function notifyDone() {',
+        'async function broadcast(payload) {',
         '  const clients = await self.clients.matchAll({ type: "window" });',
         '  for (const client of clients) {',
-        "    client.postMessage({ type: 'OFFLINE_DOWNLOAD_DONE' });",
+        '    client.postMessage(payload);',
         '  }',
         '}',
         '',
@@ -97,20 +110,25 @@ function offlinePwaPlugin() {
         '    const cache = await caches.open(CACHE_NAME);',
         '    const alreadyDone = await cache.match(DONE_FLAG_URL);',
         '    if (alreadyDone) {',
-        '      await notifyDone();',
+        "      await broadcast({ type: 'OFFLINE_DOWNLOAD_DONE' });",
         '      return;',
         '    }',
+        '    const queue = Array.from(new Set([...CORE_URLS, ...ASSET_URLS]));',
+        '    const total = queue.length || 1;',
+        '    let done = 0;',
         '    let allOk = true;',
-        '    const coreResults = await Promise.all(CORE_URLS.map((u) => cacheUrl(cache, u)));',
-        '    if (coreResults.some((ok) => !ok)) allOk = false;',
-        '    for (let i = 0; i < ASSET_URLS.length; i += 4) {',
-        '      const chunk = ASSET_URLS.slice(i, i + 4);',
+        "    await broadcast({ type: 'OFFLINE_DOWNLOAD_PROGRESS', done: 0, total, percent: 0 });",
+        '    for (let i = 0; i < queue.length; i += 2) {',
+        '      const chunk = queue.slice(i, i + 2);',
         '      const res = await Promise.all(chunk.map((u) => cacheUrl(cache, u)));',
         '      if (res.some((ok) => !ok)) allOk = false;',
+        '      done = Math.min(total, done + chunk.length);',
+        '      const percent = Math.round((done / total) * 100);',
+        "      await broadcast({ type: 'OFFLINE_DOWNLOAD_PROGRESS', done, total, percent });",
         '    }',
         '    if (allOk) {',
         "      await cache.put(DONE_FLAG_URL, new Response('1'));",
-        '      await notifyDone();',
+        "      await broadcast({ type: 'OFFLINE_DOWNLOAD_DONE' });",
         '    }',
         '  } finally {',
         '    isDownloading = false;',
@@ -118,7 +136,9 @@ function offlinePwaPlugin() {
         '}',
         '',
         "self.addEventListener('install', (event) => {",
-        '  event.waitUntil(self.skipWaiting());',
+        '  event.waitUntil(',
+        '    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_URLS.slice(0, 8).map((u) => encodeURI(u))).catch(() => {})).then(() => self.skipWaiting())',
+        '  );',
         '});',
         '',
         "self.addEventListener('activate', (event) => {",
@@ -141,18 +161,22 @@ function offlinePwaPlugin() {
         '',
         "  if (req.mode === 'navigate') {",
         '    event.respondWith(',
-        '      fetch(req)',
-        '        .then((res) => {',
-        '          if (res && res.ok) {',
-        '            const copy = res.clone();',
-        "            caches.open(CACHE_NAME).then((c) => c.put('/index.html', copy));",
-        '          }',
-        '          return res;',
-        '        })',
-        '        .catch(async () => {',
-        "          const cache = await caches.open(CACHE_NAME);",
-        "          return (await cache.match('/index.html')) || (await cache.match('/')) || Response.error();",
-        '        })',
+        '      caches.open(CACHE_NAME).then(async (cache) => {',
+        "        const cached = (await cache.match('/index.html')) || (await cache.match('/'));",
+        '        const netPromise = fetch(req)',
+        '          .then((res) => {',
+        '            if (res && res.ok) {',
+        "              cache.put('/index.html', res.clone());",
+        '            }',
+        '            return res;',
+        '          })',
+        '          .catch(() => null);',
+        '        if (cached) {',
+        '          event.waitUntil(netPromise);',
+        '          return cached;',
+        '        }',
+        '        return (await netPromise) || Response.error();',
+        '      })',
         '    );',
         '    return;',
         '  }',
@@ -175,11 +199,21 @@ function offlinePwaPlugin() {
       ].join('\n');
 
       fs.writeFileSync(path.join(outDir, 'sw.js'), swCode);
-      console.log(`✓ Offline PWA ready (${coreUrls.length} core + ${assetUrls.length} assets)`);
+      console.log(`Offline PWA ready (${coreUrls.length} core + ${assetUrls.length} assets)`);
     }
   };
 }
 
 export default defineConfig({
-  plugins: [react(), offlinePwaPlugin()]
+  plugins: [react(), offlinePwaPlugin()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('@tensorflow')) return 'vendor-ai';
+          if (id.includes('jszip')) return 'vendor-zip';
+        }
+      }
+    }
+  }
 });

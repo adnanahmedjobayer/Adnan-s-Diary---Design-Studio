@@ -8,6 +8,7 @@ import LayerDrawer from './components/LayerDrawer';
 import ExportModal from './components/ExportModal';
 import FullscreenModal from './components/FullscreenModal';
 import BgCropModal from './components/panels/BgCropModal';
+import DraftsModal from './components/panels/DraftsModal';
 import {
   getDefaultThemeList,
   loadDefaultAdpTheme,
@@ -15,8 +16,23 @@ import {
 } from './library/default-themes/loadThemes';
 import { getLibraryFonts, registerLibraryFonts } from './library/fonts/loadFonts';
 import { registerAllUserFonts } from './utils/userLibrary';
+import {
+  canShowNativeInstall,
+  isIosBrowser,
+  markInstallPopupDismissed,
+  shouldAutoShowInstallPopup,
+  subscribeInstallReady,
+  subscribeOfflineProgress,
+  triggerPwaInstall
+} from './utils/pwa';
 import { createAdpBlob, parseAdpFile } from './utils/adpHandler';
 import { saveAutoProject, loadAutoProject, clearAutoProject } from './utils/autoSave';
+import {
+  deleteProjectDraft,
+  getAllDrafts,
+  saveProjectDraft,
+  subscribeDrafts
+} from './utils/projectDrafts';
 import { createFullBackupZip, restoreFullBackupZip } from './utils/backupManager';
 import { registerCanvasSampler } from './color/colorPalette';
 import { analyzeDesign } from './utils/designCoach';
@@ -32,12 +48,37 @@ import {
   saveWatermarkConfig
 } from './utils/watermark';
 
-const ShapeBuilderModal = lazy(() => import('./components/panels/ShapeBuilderModal'));
-const WatermarkModal = lazy(() => import('./components/panels/WatermarkModal'));
+import ShapeBuilderModal from './components/panels/ShapeBuilderModal';
+import WatermarkModal from './components/panels/WatermarkModal';
 const DesignCoachModal = lazy(() => import('./components/DesignCoachModal'));
+import ImageEraserModal from './components/panels/ImageEraserModal';
 
 const USER_SHAPES_KEY = 'adnans_user_custom_shapes_v1';
 const uid = () => Math.random().toString(36).slice(2, 9);
+
+const TEXT_STYLE_KEYS = [
+  'font', 'fontSize', 'colorMode', 'color', 'gradCss', 'gradStops',
+  'gradColor1', 'gradColor2', 'gradAngle', 'isBold', 'isItalic', 'isUnderline',
+  'letterSpacing', 'lineHeight', 'align', 'paddingX', 'paddingY',
+  'textBgEnabled', 'textBgColor', 'textBgRadius',
+  'strokeEnabled', 'strokeColor', 'strokeWidth',
+  'shadow', 'shadowColor', 'shadowBlur', 'shadowX', 'shadowY',
+  'embossEnabled', 'embossIntensity', 'text3dEnabled', 'color3d', 'depth3d',
+  'shadow3dEnabled', 'shadow3dY', 'shadow3dOpacity', 'shadow3dBlur',
+  'reflectionEnabled', 'reflectionOffset', 'reflectionOpacity', 'opacity'
+];
+
+const OBJECT_SHARED_STYLE_KEYS = [
+  'opacity', 'strokeEnabled', 'strokeColor', 'strokeWidth',
+  'shadow', 'shadowColor', 'shadowBlur', 'shadowX', 'shadowY',
+  'embossEnabled', 'brightness', 'contrast', 'saturate', 'hueRotate', 'blur',
+  'text3dEnabled', 'color3d', 'depth3d',
+  'shadow3dEnabled', 'shadow3dY', 'shadow3dOpacity', 'shadow3dBlur',
+  'reflectionEnabled', 'reflectionOffset', 'reflectionOpacity'
+];
+
+const SHAPE_ONLY_STYLE_KEYS = ['color', 'strokeDash', 'shapeFillOff'];
+const MEDIA_ONLY_STYLE_KEYS = ['colorizeEnabled', 'colorizeColor', 'colorizeIntensity', 'moodFilter', 'borderRadius'];
 
 const getDefaultFont = () => {
   const libFonts = getLibraryFonts();
@@ -129,6 +170,8 @@ export default function App() {
   const [bgConfig, setBgConfig] = useState(INITIAL_BG);
   const [layers, setLayers] = useState(INITIAL_LAYERS);
   const [selectedId, setSelectedId] = useState('l1');
+  const [groupIds, setGroupIds] = useState([]);
+  const [copiedStyle, setCopiedStyle] = useState(null);
   const [history, setHistory] = useState([]);
   const [future, setFuture] = useState([]);
   const [hasPendingHistory, setHasPendingHistory] = useState(false);
@@ -143,6 +186,7 @@ export default function App() {
   const [drawMode, setDrawMode] = useState(false);
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [layerCropSrc, setLayerCropSrc] = useState(null);
+  const [layerEraserTarget, setLayerEraserTarget] = useState(null);
   const [shapeBuilderOpen, setShapeBuilderOpen] = useState(false);
   const [userCustomShapes, setUserCustomShapes] = useState(() => {
     try {
@@ -154,10 +198,23 @@ export default function App() {
   });
   const [confirmDialog, setConfirmDialog] = useState(null);
 
+  const [drafts, setDrafts] = useState([]);
+  const [draftsModalOpen, setDraftsModalOpen] = useState(false);
+  const [draftNameModal, setDraftNameModal] = useState(false);
+  const [draftNameValue, setDraftNameValue] = useState('');
+  const [activeDraftId, setActiveDraftId] = useState(null);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [confirmDraftSwitch, setConfirmDraftSwitch] = useState(null);
+
   const [watermark, setWatermark] = useState(DEFAULT_WATERMARK);
   const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
   const [coachOpen, setCoachOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [bootSplash, setBootSplash] = useState('show');
+  const [offlineSync, setOfflineSync] = useState({ active: false, done: false, percent: 0 });
+  const [readyNotice, setReadyNotice] = useState(false);
+  const [canInstall, setCanInstall] = useState(() => canShowNativeInstall());
+  const [installPopupOpen, setInstallPopupOpen] = useState(false);
 
   const [adpNameModal, setAdpNameModal] = useState(null);
   const [adpNameDraft, setAdpNameDraft] = useState('');
@@ -207,6 +264,10 @@ export default function App() {
     registerLibraryFonts();
     registerAllUserFonts();
     loadWatermarkConfig().then(setWatermark);
+    getAllDrafts().then(setDrafts);
+    const unsubDrafts = subscribeDrafts(() => {
+      getAllDrafts().then(setDrafts);
+    });
     registerCanvasSampler(() => {
       const st = latestStateRef.current;
       const r = (st.canvasSize?.width || 1080) / (st.canvasSize?.height || 1080);
@@ -219,75 +280,43 @@ export default function App() {
         maxThumbDim: 480
       });
     });
-    return () => registerCanvasSampler(null);
+    return () => {
+      unsubDrafts();
+      registerCanvasSampler(null);
+    };
   }, []);
 
-  // প্রথমবার অ্যাপে ঢোকার ৫ মিনিট পর একবারই অফলাইন ডাউনলোড শুরু হবে
   useEffect(() => {
-    if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return;
+    const t1 = setTimeout(() => setBootSplash('hiding'), 420);
+    const t2 = setTimeout(() => setBootSplash('gone'), 720);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, []);
 
-    const DONE_KEY = 'adnans_offline_downloaded_v1';
-    const FIRST_ENTER_KEY = 'adnans_first_enter_ts_v1';
-    const DELAY_MS = 5 * 60 * 1000; // ৫ মিনিট
-
-    // একবার ডাউনলোড হয়ে গেলে ২য় বার আর কখনো ডাউনলোড হবে না
-    if (localStorage.getItem(DONE_KEY) === 'true') return;
-
-    let cancelled = false;
-    let timerId = null;
-
-    const onSwMessage = (event) => {
-      if (event.data?.type === 'OFFLINE_DOWNLOAD_DONE') {
-        localStorage.setItem(DONE_KEY, 'true');
+  useEffect(() => {
+    let sawActive = false;
+    let hideTimer = null;
+    const unsubOff = subscribeOfflineProgress((st) => {
+      setOfflineSync(st);
+      if (st.active) sawActive = true;
+      if (st.done && sawActive) {
+        setReadyNotice(true);
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => setReadyNotice(false), 2000);
+      }
+    });
+    const checkInstall = () => {
+      setCanInstall(canShowNativeInstall());
+      if (shouldAutoShowInstallPopup()) {
+        setInstallPopupOpen(true);
       }
     };
-
-    const triggerDownload = async () => {
-      if (cancelled || localStorage.getItem(DONE_KEY) === 'true') return;
-      if (!navigator.onLine) {
-        window.addEventListener('online', triggerDownload, { once: true });
-        return;
-      }
-      try {
-        const reg = await navigator.serviceWorker.ready;
-        const sw = reg.active || navigator.serviceWorker.controller;
-        sw?.postMessage({ type: 'START_OFFLINE_DOWNLOAD' });
-      } catch {}
-    };
-
-    navigator.serviceWorker.addEventListener('message', onSwMessage);
-
-    const setup = async () => {
-      try {
-        await navigator.serviceWorker.register('/sw.js');
-
-        // ক্যাশে আগে থেকেই ডাউনলোড সম্পন্ন থাকলে আর ডাউনলোড করবে না
-        if ('caches' in window) {
-          const cachedDone = await caches.match('/__offline_download_done__');
-          if (cachedDone) {
-            localStorage.setItem(DONE_KEY, 'true');
-            return;
-          }
-        }
-
-        let firstEnter = Number(localStorage.getItem(FIRST_ENTER_KEY));
-        if (!firstEnter || Number.isNaN(firstEnter)) {
-          firstEnter = Date.now();
-          localStorage.setItem(FIRST_ENTER_KEY, String(firstEnter));
-        }
-
-        const remaining = Math.max(0, DELAY_MS - (Date.now() - firstEnter));
-        timerId = setTimeout(triggerDownload, remaining);
-      } catch {}
-    };
-
-    setup();
-
+    const unsubInst = subscribeInstallReady(checkInstall);
+    const initCheckTimer = setTimeout(checkInstall, 900);
     return () => {
-      cancelled = true;
-      if (timerId) clearTimeout(timerId);
-      window.removeEventListener('online', triggerDownload);
-      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      unsubOff();
+      unsubInst();
+      clearTimeout(hideTimer);
+      clearTimeout(initCheckTimer);
     };
   }, []);
 
@@ -295,10 +324,21 @@ export default function App() {
     let active = true;
     const list = getDefaultThemeList();
     if (!list.length) return;
-    loadDefaultThemePreviews(list).then((updated) => {
-      if (active) setDefaultThemes(updated);
-    });
-    return () => { active = false; };
+    const startTimer = setTimeout(() => {
+      loadDefaultThemePreviews(list, (updatedItem, idx) => {
+        if (!active) return;
+        setDefaultThemes((prev) => {
+          if (!prev[idx]) return prev;
+          const next = [...prev];
+          next[idx] = updatedItem;
+          return next;
+        });
+      });
+    }, 120);
+    return () => {
+      active = false;
+      clearTimeout(startTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -426,6 +466,52 @@ export default function App() {
       } catch {
         alert('Unable to prepare shape for crop');
       }
+    }
+  };
+
+  const handleOpenLayerEraser = () => {
+    if (!selectedLayer || (selectedLayer.type !== 'image' && selectedLayer.type !== 'sticker')) return;
+    if (!selectedLayer.src) return;
+    setLayerEraserTarget({
+      id: selectedLayer.id,
+      src: selectedLayer.src,
+      rawSrc: selectedLayer.rawSrc || selectedLayer.src
+    });
+  };
+
+  const handleCopyStyle = (layer) => {
+    if (!layer) return;
+    if (layer.type === 'text') {
+      const data = {};
+      TEXT_STYLE_KEYS.forEach((k) => {
+        if (layer[k] !== undefined) data[k] = layer[k];
+      });
+      setCopiedStyle({ kind: 'text', data });
+    } else {
+      const data = {};
+      [...OBJECT_SHARED_STYLE_KEYS, ...SHAPE_ONLY_STYLE_KEYS, ...MEDIA_ONLY_STYLE_KEYS].forEach((k) => {
+        if (layer[k] !== undefined) data[k] = layer[k];
+      });
+      setCopiedStyle({ kind: layer.type, data });
+    }
+  };
+
+  const handlePasteStyle = (targetLayer) => {
+    if (!targetLayer || !copiedStyle) return;
+    if (targetLayer.type === 'text' && copiedStyle.kind === 'text') {
+      updateLayer(targetLayer.id, { ...copiedStyle.data });
+      return;
+    }
+    if (targetLayer.type !== 'text' && copiedStyle.kind !== 'text') {
+      const allowedKeys =
+        targetLayer.type === 'shape'
+          ? [...OBJECT_SHARED_STYLE_KEYS, ...SHAPE_ONLY_STYLE_KEYS]
+          : [...OBJECT_SHARED_STYLE_KEYS, ...MEDIA_ONLY_STYLE_KEYS];
+      const patch = {};
+      allowedKeys.forEach((k) => {
+        if (copiedStyle.data[k] !== undefined) patch[k] = copiedStyle.data[k];
+      });
+      updateLayer(targetLayer.id, patch);
     }
   };
 
@@ -627,6 +713,11 @@ export default function App() {
     setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   };
 
+  const handleBatchUpdateLayers = (updatesMap) => {
+    if (!updatesMap) return;
+    setLayers((prev) => prev.map((l) => (updatesMap[l.id] ? { ...l, ...updatesMap[l.id] } : l)));
+  };
+
   const handleCopyLayer = (id) => {
     const target = layers.find((l) => l.id === id);
     if (!target) return;
@@ -654,6 +745,8 @@ export default function App() {
   const executeApplyTheme = async (theme) => {
     try {
       const loaded = await loadDefaultAdpTheme(theme.adpUrl);
+      setGroupIds([]);
+      setActiveDraftId(null);
       setBgConfig({ ...loaded.bg });
       if (loaded.canvasSize) setCanvasSize(loaded.canvasSize);
       const cloned = loaded.layers.map((l) => ({
@@ -673,6 +766,8 @@ export default function App() {
   const executeImportAdp = async (buffer) => {
     try {
       const loaded = await parseAdpFile(buffer);
+      setGroupIds([]);
+      setActiveDraftId(null);
       setBgConfig({ ...loaded.bg });
       if (loaded.canvasSize) setCanvasSize(loaded.canvasSize);
       const cloned = loaded.layers.map((l) => ({
@@ -727,7 +822,83 @@ export default function App() {
     }
   };
 
+  const handleOpenSaveDraft = () => {
+    const curDraft = drafts.find((d) => d.id === activeDraftId);
+    setDraftNameValue(curDraft ? curDraft.title : `Draft ${drafts.length + 1}`);
+    setDraftNameModal(true);
+  };
+
+  const handleConfirmSaveDraft = async (asNew = false) => {
+    if (savingDraft) return;
+    setSavingDraft(true);
+    try {
+      const thumbCanvas = await renderCanvasToElement({
+        canvasSize,
+        bgConfig,
+        layers,
+        liveWidth: canvasRef.current?.clientWidth || previewW,
+        maxThumbDim: 330
+      });
+      const thumbnail = thumbCanvas.toDataURL('image/png');
+      const saved = await saveProjectDraft({
+        id: asNew ? null : activeDraftId,
+        title: draftNameValue || `Draft ${drafts.length + 1}`,
+        thumbnail,
+        bgConfig,
+        layers,
+        canvasSize
+      });
+      setActiveDraftId(saved.id);
+      setDraftNameModal(false);
+    } catch (err) {
+      alert('Failed to save draft: ' + (err?.message || ''));
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const executeOpenDraft = (draft) => {
+    if (!draft) return;
+    setGroupIds([]);
+    setBgConfig({ ...(draft.bgConfig || INITIAL_BG) });
+    setCanvasSize({ ...(draft.canvasSize || DEFAULT_CANVAS_SIZE) });
+    const cloned = (draft.layers || []).map((l) => ({
+      ...l,
+      ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
+      id: l.id || uid()
+    }));
+    setLayers(cloned);
+    const txt = cloned.find((l) => l.type === 'text');
+    setSelectedId(txt ? txt.id : cloned[0]?.id || null);
+    setActiveDraftId(draft.id);
+    setDraftsModalOpen(false);
+    if (autoSaveEnabled) setHasAutoSavedWork(true);
+  };
+
+  const handleRequestOpenDraft = (draft) => {
+    setConfirmDraftSwitch(draft);
+  };
+
+  const runConfirmedDraftSwitch = async (saveFirst = false) => {
+    if (!confirmDraftSwitch) return;
+    if (saveFirst) {
+      const exported = await handleExportAdp();
+      if (!exported) return;
+    }
+    const target = confirmDraftSwitch;
+    setConfirmDraftSwitch(null);
+    executeOpenDraft(target);
+  };
+
+  const handleDeleteDraft = (draft) => {
+    requestDelete(`Delete "${draft.title}" draft?`, async () => {
+      await deleteProjectDraft(draft.id);
+      if (activeDraftId === draft.id) setActiveDraftId(null);
+    });
+  };
+
   const handleAddText = () => {
+    setGroupIds([]);
     const newLayer = {
       id: uid(),
       type: 'text',
@@ -747,6 +918,7 @@ export default function App() {
   };
 
   const handleAddShape = (shapeId) => {
+    setGroupIds([]);
     const newShape = {
       id: uid(),
       type: 'shape',
@@ -765,6 +937,7 @@ export default function App() {
   };
 
   const handleAddCustomShape = ({ customShape, color, label }) => {
+    setGroupIds([]);
     const newShape = {
       id: uid(),
       type: 'shape',
@@ -811,6 +984,7 @@ export default function App() {
   };
 
   const handleAddStickerUrl = (src, name = 'Sticker') => {
+    setGroupIds([]);
     const st = {
       id: uid(),
       type: 'sticker',
@@ -832,6 +1006,7 @@ export default function App() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
+      setGroupIds([]);
       const newLayer = {
         id: uid(),
         type: mediaType,
@@ -852,6 +1027,7 @@ export default function App() {
   };
 
   const handleFinishDrawing = ({ src, x, y, width }) => {
+    setGroupIds([]);
     const newLayer = {
       id: uid(),
       type: 'image',
@@ -1040,6 +1216,16 @@ export default function App() {
     });
   };
 
+  const handleInstallAction = async () => {
+    if (canShowNativeInstall()) {
+      await triggerPwaInstall();
+      setCanInstall(canShowNativeInstall());
+    } else {
+      markInstallPopupDismissed();
+    }
+    setInstallPopupOpen(false);
+  };
+
   const handleSaveWatermark = async (nextConfig) => {
     const saved = await saveWatermarkConfig(nextConfig);
     setWatermark(saved);
@@ -1066,6 +1252,7 @@ export default function App() {
         onOpenShapes={() => setActiveTab(2)}
         onStartDrawing={() => {
           setZoomMode(false);
+          setGroupIds([]);
           setDrawMode(true);
         }}
         onAddGalleryPhoto={() => galleryInputRef.current?.click()}
@@ -1074,6 +1261,8 @@ export default function App() {
         coachIssueCount={coachIssueCount}
         onExportAdp={handleExportAdp}
         onSaveImage={handleOpenSaveModal}
+        onSaveDraft={handleOpenSaveDraft}
+        onOpenDrafts={() => setDraftsModalOpen(true)}
         onFullscreenPreview={() => setFullscreenView(true)}
         onOpenAdp={() => adpInputRef.current?.click()}
         onBackupData={handleBackupData}
@@ -1082,6 +1271,8 @@ export default function App() {
         autoSaveEnabled={autoSaveEnabled}
         onToggleAutoSave={handleToggleAutoSave}
         watermarkEnabled={watermark.enabled}
+        canInstallApp={canInstall}
+        onInstallApp={handleInstallAction}
         onOpenWatermark={() => setWatermarkModalOpen(true)}
         onEditSelected={() => handleOpenEdit()}
         onDeleteSelected={handleDeleteSelected}
@@ -1111,6 +1302,9 @@ export default function App() {
         selectedId={selectedId}
         setSelectedId={handleSelectLayer}
         updateLayer={updateLayer}
+        onBatchUpdateLayers={handleBatchUpdateLayers}
+        groupIds={groupIds}
+        onExitGroupMove={() => setGroupIds([])}
         onDoubleClickText={handleOpenEdit}
         gridOn={gridOn}
         magnetOn={magnetOn}
@@ -1129,6 +1323,8 @@ export default function App() {
       <MiddleStrip
         activeTab={activeTab}
         themes={defaultThemes}
+        drafts={drafts}
+        onOpenDrafts={() => setDraftsModalOpen(true)}
         onApplyTheme={handleApplyTheme}
         selectedLayer={selectedLayer}
         updateLayer={updateLayer}
@@ -1142,6 +1338,10 @@ export default function App() {
         onMoveLayer={handleMoveLayer}
         onDeleteSelected={handleDeleteSelected}
         onOpenLayerCrop={handleOpenLayerCrop}
+        onOpenLayerEraser={handleOpenLayerEraser}
+        copiedStyle={copiedStyle}
+        onCopyStyle={handleCopyStyle}
+        onPasteStyle={handlePasteStyle}
         onAddStickerUrl={handleAddStickerUrl}
         onUploadStickerClick={() => stickerInputRef.current?.click()}
         bgConfig={bgConfig}
@@ -1155,30 +1355,34 @@ export default function App() {
 
       <BottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
 
+      <DraftsModal
+        open={draftsModalOpen}
+        drafts={drafts}
+        onClose={() => setDraftsModalOpen(false)}
+        onSaveCurrent={handleOpenSaveDraft}
+        onOpenDraft={handleRequestOpenDraft}
+        onDeleteDraft={handleDeleteDraft}
+      />
+
       {shapeBuilderOpen && (
-        <Suspense fallback={null}>
-          <ShapeBuilderModal
+        <ShapeBuilderModal
             onClose={() => setShapeBuilderOpen(false)}
             onAddToCanvas={handleAddCustomShape}
             onSaveAndAdd={handleSaveAndAddCustomShape}
           />
-        </Suspense>
       )}
 
       {watermarkModalOpen && (
-        <Suspense fallback={null}>
-          <WatermarkModal
+        <WatermarkModal
             config={watermark}
             onClose={() => setWatermarkModalOpen(false)}
             onSave={handleSaveWatermark}
             onCaptureCanvasDesign={handleCaptureCanvasDesign}
           />
-        </Suspense>
       )}
 
       {coachOpen && (
-        <Suspense fallback={null}>
-          <DesignCoachModal
+        <DesignCoachModal
             open={coachOpen}
             onClose={() => setCoachOpen(false)}
             bgConfig={bgConfig}
@@ -1188,7 +1392,22 @@ export default function App() {
             onUpdateLayers={setLayers}
             onUpdateBg={setBgConfig}
           />
-        </Suspense>
+      )}
+
+      {layerEraserTarget && (
+        <ImageEraserModal
+            imageSrc={layerEraserTarget.src}
+            rawSrc={layerEraserTarget.rawSrc}
+            onCancel={() => setLayerEraserTarget(null)}
+            onApply={(erasedUrl) => {
+              updateLayer(layerEraserTarget.id, {
+                src: erasedUrl,
+                rawSrc: layerEraserTarget.rawSrc,
+                eraseColorEnabled: false
+              });
+              setLayerEraserTarget(null);
+            }}
+          />
       )}
 
       <ExportModal
@@ -1231,6 +1450,7 @@ export default function App() {
               const patch = {
                 src: croppedSrc,
                 rawSrc: croppedSrc,
+                height: null,
                 eraseColorEnabled: false
               };
               if (layerCropSrc.wasShape) {
@@ -1246,9 +1466,81 @@ export default function App() {
         />
       )}
 
+      {draftNameModal && (
+        <div className="modal-backdrop" style={{ zIndex: 225 }} onClick={() => !savingDraft && setDraftNameModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h4 style={{ marginBottom: 6 }}>Save Draft</h4>
+            <input
+              type="text"
+              autoFocus
+              className="modal-textarea"
+              style={{ marginTop: 6, marginBottom: 12, padding: '8px 10px', fontSize: 13 }}
+              value={draftNameValue}
+              onChange={(e) => setDraftNameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleConfirmSaveDraft(false);
+              }}
+              placeholder="Draft name..."
+            />
+            <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
+              <button className="btn-secondary" disabled={savingDraft} onClick={() => setDraftNameModal(false)}>
+                Cancel
+              </button>
+              {activeDraftId && (
+                <button
+                  className="btn-secondary"
+                  style={{ borderColor: '#38bdf8', color: '#38bdf8' }}
+                  disabled={savingDraft}
+                  onClick={() => handleConfirmSaveDraft(true)}
+                >
+                  Save New
+                </button>
+              )}
+              <button
+                className="btn-primary"
+                style={{ background: '#0284c7' }}
+                disabled={savingDraft}
+                onClick={() => handleConfirmSaveDraft(false)}
+              >
+                {savingDraft ? 'Saving...' : activeDraftId ? 'Update Draft' : 'Save Draft'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmDraftSwitch && (
+        <div className="modal-backdrop" style={{ zIndex: 230 }} onClick={() => setConfirmDraftSwitch(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h4 style={{ marginBottom: 6, color: '#fbbf24' }}>Replace Current Design?</h4>
+            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
+              Opening "{confirmDraftSwitch.title}" will replace your current running theme and canvas design.
+            </p>
+            <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
+              <button className="btn-secondary" onClick={() => setConfirmDraftSwitch(null)}>Cancel</button>
+              <button
+                className="btn-secondary"
+                style={{ borderColor: '#38bdf8', color: '#38bdf8' }}
+                onClick={() => runConfirmedDraftSwitch(true)}
+              >
+                Save .adp First
+              </button>
+              <button
+                className="btn-primary"
+                style={{ background: '#0284c7' }}
+                onClick={() => runConfirmedDraftSwitch(false)}
+              >
+                Open Draft
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {adpNameModal && (
         <div
           className="modal-backdrop"
+          style={{ zIndex: 235 }}
           onClick={() => {
             adpNameModal.resolve(false);
             setAdpNameModal(null);
@@ -1293,6 +1585,7 @@ export default function App() {
       {confirmDialog && (
         <div
           className="modal-backdrop"
+          style={{ zIndex: 235 }}
           onClick={() => {
             confirmDialog.onCancel?.();
             setConfirmDialog(null);
@@ -1406,10 +1699,101 @@ export default function App() {
         }
         onReorderLayers={setLayers}
         onMergeLayers={handleMergeLayers}
+        onStartGroupMove={(ids) => {
+          setSelectedId(null);
+          setGroupIds(ids);
+        }}
         onMultiDelete={handleMultiDelete}
         onMultiLock={handleMultiLock}
         onMultiToggleVisible={handleMultiToggleVisible}
       />
+
+      {bootSplash !== 'gone' && (
+        <div className={`boot-splash ${bootSplash === 'hiding' ? 'hiding' : ''}`}>
+          <div className="boot-logo">Aᴅɴꫝɴ's Dɪᴀʀʏ</div>
+          <div className="boot-bar-track">
+            <div className="boot-bar-fill" />
+          </div>
+          <div style={{ fontSize: 11, color: '#94a3b8' }}>Preparing studio...</div>
+        </div>
+      )}
+
+      {(offlineSync.active || readyNotice) && (
+        <div className="offline-sync-pill">
+          {offlineSync.active ? (
+            <>
+              <span>Syncing Offline {offlineSync.percent}%</span>
+              <div className="offline-mini-bar">
+                <div className="offline-mini-fill" style={{ width: `${offlineSync.percent}%` }} />
+              </div>
+            </>
+          ) : (
+            <span style={{ color: '#4ade80' }}>Offline Ready</span>
+          )}
+        </div>
+      )}
+
+      {bootSplash === 'gone' && installPopupOpen && !recoveryData && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 260 }}
+          onClick={() => {
+            markInstallPopupDismissed();
+            setInstallPopupOpen(false);
+          }}
+        >
+          <div className="install-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+              <div className="install-badge">
+                <span style={{ fontSize: 18, fontWeight: 900 }}>A</span>
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#f8fafc' }}>
+                  Install Adnan's Diary
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
+                  Fast offline editor & full-screen app experience
+                </div>
+              </div>
+            </div>
+
+            {isIosBrowser() && !canInstall && (
+              <div
+                style={{
+                  fontSize: 11,
+                  color: '#bae6fd',
+                  background: 'rgba(56, 189, 248, 0.12)',
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  borderRadius: 10,
+                  padding: '8px 10px',
+                  marginBottom: 12
+                }}
+              >
+                Tap Share button in Safari, then select Add to Home Screen.
+              </div>
+            )}
+
+            <div className="modal-actions">
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  markInstallPopupDismissed();
+                  setInstallPopupOpen(false);
+                }}
+              >
+                Not Now
+              </button>
+              <button
+                className="btn-primary"
+                style={{ background: '#0284c7' }}
+                onClick={handleInstallAction}
+              >
+                {canInstall ? 'Install App' : 'Got It'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

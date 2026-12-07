@@ -41,9 +41,10 @@ export default function FullscreenModal({
   if (!open) return null;
 
   const patternStyle = !bgConfig.transparent ? getPatternCssStyle(bgConfig.pattern) : null;
-  const bgMood = !bgConfig.transparent
-    ? resolveMoodFilter(bgConfig.moodFilter)
-    : { filterParts: [], tintCss: null, blendMode: 'normal' };
+  const bgMood = !bgConfig.transparent ? resolveMoodFilter(bgConfig.moodFilter) : { filterParts: [], tintCss: null, blendMode: 'normal' };
+  const bgFilterParts = [...bgMood.filterParts];
+  if (bgConfig.brightness !== undefined && bgConfig.brightness !== 100) bgFilterParts.push(`brightness(${bgConfig.brightness}%)`);
+  if (bgConfig.contrast !== undefined && bgConfig.contrast !== 100) bgFilterParts.push(`contrast(${bgConfig.contrast}%)`);
   const showChecker =
     bgConfig.transparent || (!bgConfig.useImage && hasBgTransparency(bgConfig.gradient));
 
@@ -144,7 +145,7 @@ export default function FullscreenModal({
                 position: 'absolute',
                 inset: 0,
                 background: bgConfig.gradient,
-                filter: bgMood.filterParts.length ? bgMood.filterParts.join(' ') : 'none',
+                filter: bgFilterParts.length ? bgFilterParts.join(' ') : 'none',
                 pointerEvents: 'none'
               }}
             >
@@ -155,7 +156,7 @@ export default function FullscreenModal({
                   className="canvas-bg-img"
                   style={{
                     opacity: bgConfig.imageOpacity ?? 0.65,
-                    filter: `brightness(${bgConfig.brightness ?? 85}%) contrast(${bgConfig.contrast ?? 110}%) blur(${bgConfig.blur ?? 0}px)`
+                    filter: `blur(${bgConfig.blur ?? 0}px)`
                   }}
                 />
               )}
@@ -194,7 +195,7 @@ export default function FullscreenModal({
                   width: layer.type === 'text'
                     ? (isCurvedText && layer.width ? `${layer.width}px` : 'max-content')
                     : `${layer.width}px`,
-                  height: layer.type === 'shape' ? `${layer.height || layer.width}px` : 'auto',
+                  height: layer.type === 'shape' ? `${layer.height || layer.width}px` : (layer.type !== 'text' && layer.height ? `${layer.height}px` : 'auto'),
                   transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
                   zIndex: index + 1,
                   cursor: 'inherit'

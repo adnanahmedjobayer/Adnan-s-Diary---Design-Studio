@@ -1,70 +1,88 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Wand2, ImagePlus, X, Plus, Copy, ArrowUp, ArrowDown, Move, Grid,
   Maximize2, Palette, Droplet, RotateCw, FlipHorizontal, Square,
   PenTool, Sun, Sparkles, Sliders, RefreshCw, Box, FlipVertical,
-  Trash2, ArrowLeft, Check, Eraser, Crop
+  Trash2, ArrowLeft, Check, Eraser, Crop, Brush
 } from 'lucide-react';
 import { renderShapeSVG } from '../CanvasArea';
 import { getLibraryStickers } from '../../library/stickers/loadStickers';
 import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../../utils/userLibrary';
-
-const ShapeStylePresets = lazy(() => import('./ShapeStylePresets'));
-const ShapeToolsEditor = lazy(() => import('./ShapeToolsEditor'));
+import ShapeStylePresets from './ShapeStylePresets';
+import ShapeToolsEditor from './ShapeToolsEditor';
 
 export const USEFUL_SHAPES = [
-  { id: 'divider-flower', label: 'ডিভাইডার' },
-  { id: 'quote-frame', label: 'ফ্রেম' },
-  { id: 'corner-bracket', label: 'কর্নার' },
-  { id: 'glass-card', label: 'গ্লাস কার্ড' },
-  { id: 'heart-outline', label: 'হার্ট লাইন' },
-  { id: 'heart-solid', label: 'সলিড হার্ট' },
-  { id: 'broken-heart', label: 'ভাঙা হৃদয়' },
-  { id: 'crescent-moon', label: 'চাঁদ' },
-  { id: 'sparkle-stars', label: 'তারা' },
-  { id: 'ribbon-banner', label: 'রিবন' },
-  { id: 'circle-ring', label: 'রিং' },
-  { id: 'diamond-frame', label: 'ডায়মন্ড' },
-  { id: 'leaf-branch', label: 'পাতা' },
-  { id: 'quote-marks', label: 'কোট চিহ্ন' },
-  { id: 'arch-window', label: 'আর্চ' },
-  { id: 'underline-wave', label: 'ঢেউ লাইন' },
-  { id: 'hexagon-badge', label: 'হেক্সাগন' },
-  { id: 'cloud-mist', label: 'মেঘ' },
-  { id: 'pill-tag', label: 'পিল ট্যাগ' },
-  { id: 'crown-minimal', label: 'মুকুট' }
+  { id: 'rect-solid', label: 'Box' },
+  { id: 'circle-solid', label: 'Circle' },
+  { id: 'triangle-solid', label: 'Triangle' },
+  { id: 'soft-blob', label: 'Blob' },
+  { id: 'brush-stroke', label: 'Brush' },
+  { id: 'tape-strip', label: 'Tape' },
+  { id: 'polaroid-frame', label: 'Polaroid' },
+  { id: 'speech-bubble', label: 'Bubble' },
+  { id: 'bookmark-ribbon', label: 'Bookmark' },
+  { id: 'star-burst', label: 'Burst' },
+  { id: 'islamic-arch', label: 'Mihrab' },
+  { id: 'floral-corner', label: 'Floral' },
+  { id: 'butterfly', label: 'Butterfly' },
+  { id: 'sun-rays', label: 'Sunburst' },
+  { id: 'arrow-right', label: 'Arrow' },
+  { id: 'sparkle-duo', label: 'Glow' },
+  { id: 'divider-flower', label: 'Divider' },
+  { id: 'quote-frame', label: 'Frame' },
+  { id: 'corner-bracket', label: 'Corner' },
+  { id: 'glass-card', label: 'Glass Card' },
+  { id: 'heart-outline', label: 'Heart Line' },
+  { id: 'heart-solid', label: 'Heart' },
+  { id: 'broken-heart', label: 'Broken Heart' },
+  { id: 'crescent-moon', label: 'Moon' },
+  { id: 'sparkle-stars', label: 'Sparkle' },
+  { id: 'ribbon-banner', label: 'Ribbon' },
+  { id: 'circle-ring', label: 'Ring' },
+  { id: 'diamond-frame', label: 'Diamond' },
+  { id: 'leaf-branch', label: 'Leaf' },
+  { id: 'quote-marks', label: 'Quotes' },
+  { id: 'arch-window', label: 'Arch' },
+  { id: 'underline-wave', label: 'Wave' },
+  { id: 'hexagon-badge', label: 'Hexagon' },
+  { id: 'cloud-mist', label: 'Cloud' },
+  { id: 'pill-tag', label: 'Pill' },
+  { id: 'crown-minimal', label: 'Crown' }
 ];
 
 const SHAPE_NAV_ITEMS = [
-  { id: 'presets', label: 'স্টাইলস', icon: Wand2 },
-  { id: 'add-more', label: 'নতুন যোগ', icon: Plus, instant: true },
-  { id: 'copy', label: 'কপি', icon: Copy, instant: true },
-  { id: 'to-front', label: 'টু ফ্রন্ট', icon: ArrowUp, instant: true },
-  { id: 'to-back', label: 'টু ব্যাক', icon: ArrowDown, instant: true },
-  { id: 'delete', label: 'ডিলিট', icon: Trash2, instant: true },
-  { id: 'position', label: 'পজিশন', icon: Move },
-  { id: 'rel-pos', label: 'রিলেটিভ', icon: Grid },
-  { id: 'size', label: 'সাইজ', icon: Maximize2 },
-  { id: 'crop', label: 'ক্রপ', icon: Crop, instant: true },
-  { id: 'color', label: 'কালার', icon: Palette },
-  { id: 'mood', label: 'মুড ফিল্টার', icon: Sparkles },
-  { id: 'erase-color', label: 'ইরেজ কালার', icon: Eraser },
-  { id: 'opacity', label: 'অপাসিটি', icon: Droplet },
-  { id: 'rotate', label: 'রোটেট', icon: RotateCw },
-  { id: 'flip', label: 'ফ্লিপ', icon: FlipHorizontal },
-  { id: 'radius', label: 'রাউন্ড', icon: Square },
-  { id: 'stroke', label: 'স্টক', icon: PenTool },
-  { id: 'shadow', label: 'শেডো', icon: Sun },
-  { id: 'emboss', label: 'এমবোস', icon: Sparkles },
-  { id: 'brightness', label: 'ফিল্টার', icon: Sliders },
-  { id: 'blur', label: 'ব্লার', icon: Droplet },
-  { id: 'saturate', label: 'স্যাচুরেশন', icon: Sparkles },
-  { id: 'hue', label: 'হিউ', icon: RefreshCw },
-  { id: 'perspective', label: 'পার্সপেক্টিভ', icon: Grid },
-  { id: 'rotate3d', label: '3D রোটেট', icon: RotateCw },
-  { id: 'text3d', label: '3D ডেপথ', icon: Box },
-  { id: 'shadow3d', label: '3D শেডো', icon: Sun },
-  { id: 'reflection', label: 'রিফ্লেকশন', icon: FlipVertical }
+  { id: 'presets', label: 'Styles', icon: Wand2 },
+  { id: 'add-more', label: 'Add New', icon: Plus, instant: true },
+  { id: 'copy', label: 'Copy', icon: Copy, instant: true },
+  { id: 'copy-style', label: 'Copy Style', icon: Brush, instant: true },
+  { id: 'paste-style', label: 'Paste Style', icon: Sparkles, instant: true },
+  { id: 'to-front', label: 'To Front', icon: ArrowUp, instant: true },
+  { id: 'to-back', label: 'To Back', icon: ArrowDown, instant: true },
+  { id: 'delete', label: 'Delete', icon: Trash2, instant: true },
+  { id: 'position', label: 'Position', icon: Move },
+  { id: 'rel-pos', label: 'Relative', icon: Grid },
+  { id: 'size', label: 'Size', icon: Maximize2 },
+  { id: 'crop', label: 'Crop', icon: Crop, instant: true },
+  { id: 'color', label: 'Color', icon: Palette },
+  { id: 'mood', label: 'Mood', icon: Sparkles },
+  { id: 'erase-color', label: 'Erase Color', icon: Eraser },
+  { id: 'eraser-brush', label: 'Eraser', icon: Brush, instant: true },
+  { id: 'opacity', label: 'Opacity', icon: Droplet },
+  { id: 'rotate', label: 'Rotate', icon: RotateCw },
+  { id: 'flip', label: 'Flip', icon: FlipHorizontal },
+  { id: 'radius', label: 'Radius', icon: Square },
+  { id: 'stroke', label: 'Stroke', icon: PenTool },
+  { id: 'shadow', label: 'Shadow', icon: Sun },
+  { id: 'emboss', label: 'Emboss', icon: Sparkles },
+  { id: 'brightness', label: 'Filter', icon: Sliders },
+  { id: 'blur', label: 'Blur', icon: Droplet },
+  { id: 'saturate', label: 'Saturate', icon: Sparkles },
+  { id: 'hue', label: 'Hue', icon: RefreshCw },
+  { id: 'perspective', label: 'Perspective', icon: Grid },
+  { id: 'rotate3d', label: '3D Rotate', icon: RotateCw },
+  { id: 'text3d', label: '3D Depth', icon: Box },
+  { id: 'shadow3d', label: '3D Shadow', icon: Sun },
+  { id: 'reflection', label: 'Reflection', icon: FlipVertical }
 ];
 
 export default function ShapePanel({
@@ -80,6 +98,10 @@ export default function ShapePanel({
   onMoveLayer,
   onDeleteSelected,
   onOpenLayerCrop,
+  onOpenLayerEraser,
+  copiedStyle,
+  onCopyStyle,
+  onPasteStyle,
   onRequestDelete
 }) {
   const [mode, setMode] = useState('shapes');
@@ -111,7 +133,7 @@ export default function ShapePanel({
       setForceLibrary(false);
       onAddStickerUrl?.(saved.src, saved.name);
     } catch {
-      alert('স্টিকার লোড করা যায়নি');
+      alert('Failed to load sticker');
     } finally {
       e.target.value = '';
     }
@@ -123,7 +145,7 @@ export default function ShapePanel({
       await deleteUserAsset('stickers', id);
       setUserStickers((prev) => prev.filter((s) => s.id !== id));
     };
-    if (onRequestDelete) onRequestDelete('এই স্টিকারটি কি ডিলিট করতে চান?', run);
+    if (onRequestDelete) onRequestDelete('Delete this sticker?', run);
     else run();
   };
 
@@ -137,41 +159,49 @@ export default function ShapePanel({
               <ArrowLeft size={13} /> {meta?.label}
             </button>
             <button className="px-back-btn" style={{ background: '#0284c7' }} onClick={() => setActiveTool(null)}>
-              <Check size={13} /> ঠিক আছে
+              <Check size={13} /> Done
             </button>
           </div>
-          <Suspense fallback={<div style={{ fontSize: 11, color: '#64748b' }}>লোড হচ্ছে...</div>}>
-            {activeTool === 'presets' ? (
-              <ShapeStylePresets layer={selectedLayer} updateLayer={updateLayer} onRequestDelete={onRequestDelete} />
-            ) : (
-              <ShapeToolsEditor tool={activeTool} layer={selectedLayer} updateLayer={updateLayer} />
-            )}
-          </Suspense>
+          {activeTool === 'presets' ? (
+            <ShapeStylePresets layer={selectedLayer} updateLayer={updateLayer} onRequestDelete={onRequestDelete} />
+          ) : (
+            <ShapeToolsEditor tool={activeTool} layer={selectedLayer} updateLayer={updateLayer} />
+          )}
         </>
       );
     }
 
+    const canPaste = Boolean(copiedStyle && copiedStyle.kind !== 'text');
+    const isShape = selectedLayer.type === 'shape';
     const visibleNavItems = SHAPE_NAV_ITEMS.filter(
       (item) =>
-        !(item.id === 'radius' && selectedLayer.type === 'shape') &&
-        !(item.id === 'mood' && selectedLayer.type === 'shape')
+        !(item.id === 'paste-style' && !canPaste) &&
+        !(item.id === 'radius' && isShape) &&
+        !(item.id === 'mood' && isShape) &&
+        !(item.id === 'erase-color' && isShape) &&
+        !(item.id === 'eraser-brush' && isShape)
     );
 
     return (
       <div className="px-tool-scroll">
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
+          const isPaste = item.id === 'paste-style';
           return (
             <button
               key={item.id}
               className="px-tool-item"
+              style={isPaste ? { borderColor: '#38bdf8', background: 'rgba(56,189,248,0.18)', color: '#38bdf8' } : undefined}
               onClick={() => {
                 if (item.id === 'add-more') return setForceLibrary(true);
                 if (item.id === 'copy') return onCopyLayer?.(selectedLayer.id);
+                if (item.id === 'copy-style') return onCopyStyle?.(selectedLayer);
+                if (item.id === 'paste-style') return onPasteStyle?.(selectedLayer);
                 if (item.id === 'to-front') return onMoveLayer?.(selectedLayer.id, 'front');
                 if (item.id === 'to-back') return onMoveLayer?.(selectedLayer.id, 'back');
                 if (item.id === 'delete') return onDeleteSelected?.();
                 if (item.id === 'crop') return onOpenLayerCrop?.();
+                if (item.id === 'eraser-brush') return onOpenLayerEraser?.();
                 setActiveTool(item.id);
               }}
             >
@@ -186,29 +216,32 @@ export default function ShapePanel({
 
   return (
     <>
-      <div className="strip-header">
-        <div style={{ display: 'flex', gap: 5, overflowX: 'auto' }}>
+      <div className="strip-header" style={{ gap: 8 }}>
+        <div
+          className="hide-scrollbar"
+          style={{ display: 'flex', gap: 5, overflowX: 'auto', flex: 1, minWidth: 0 }}
+        >
           {isObjectSelected && (
             <button className="chip-btn active" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setForceLibrary(false)}>
-              <ArrowLeft size={11} /> এডিট
+              <ArrowLeft size={11} /> Edit
             </button>
           )}
           <button className={`chip-btn ${mode === 'shapes' ? 'active' : ''}`} style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => setMode('shapes')}>
-            শেপ
+            Shapes
           </button>
           <button className={`chip-btn ${mode === 'my-shapes' ? 'active' : ''}`} style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => setMode('my-shapes')}>
-            আমার শেপ ({userCustomShapes.length})
+            My Shapes ({userCustomShapes.length})
           </button>
           <button className={`chip-btn ${mode === 'def-stickers' ? 'active' : ''}`} style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => setMode('def-stickers')}>
-            স্টিকার ({defaultStickers.length})
+            Stickers ({defaultStickers.length})
           </button>
           <button className={`chip-btn ${mode === 'my-stickers' ? 'active' : ''}`} style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => setMode('my-stickers')}>
-            আমার ({userStickers.length})
+            Mine ({userStickers.length})
           </button>
         </div>
 
-        <label className="chip-btn" style={{ padding: '2px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}>
-          <ImagePlus size={11} /> + স্টিকার
+        <label className="chip-btn" style={{ padding: '2px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          <ImagePlus size={11} /> + Sticker
           <input type="file" accept="image/*,.svg" hidden onChange={handleUploadSticker} />
         </label>
       </div>
@@ -218,11 +251,11 @@ export default function ShapePanel({
           <div
             className="shape-item"
             style={{ borderColor: '#38bdf8', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', flexDirection: 'column', minWidth: 52, gap: 2 }}
-            title="নিজে শেপ তৈরি করুন"
+            title="Create custom shape"
             onClick={() => onOpenShapeBuilder?.()}
           >
             <Plus size={16} />
-            <span style={{ fontSize: 9, fontWeight: 700 }}>বানান</span>
+            <span style={{ fontSize: 9, fontWeight: 700 }}>Build</span>
           </div>
 
           {USEFUL_SHAPES.map((sh) => (
@@ -241,7 +274,7 @@ export default function ShapePanel({
             onClick={() => onOpenShapeBuilder?.()}
           >
             <Plus size={16} />
-            <span style={{ fontSize: 9, fontWeight: 700 }}>নতুন</span>
+            <span style={{ fontSize: 9, fontWeight: 700 }}>New</span>
           </div>
 
           {userCustomShapes.map((sh) => (
@@ -260,7 +293,7 @@ export default function ShapePanel({
               </div>
               <button
                 className="asset-del-btn"
-                title="ডিলিট"
+                title="Delete"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDeleteCustomShape?.(sh);
@@ -273,7 +306,7 @@ export default function ShapePanel({
 
           {userCustomShapes.length === 0 && (
             <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>
-              "+ নতুন" দিয়ে নিজের বানানো শেপ সেভ করলে এখানে থাকবে।
+              No saved custom shapes yet.
             </div>
           )}
         </div>
@@ -287,7 +320,7 @@ export default function ShapePanel({
             </div>
           ))}
           {defaultStickers.length === 0 && (
-            <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>src/library/stickers/ ফোল্ডারে ডিফল্ট PNG/SVG স্টিকার রাখুন।</div>
+            <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>No default stickers found.</div>
           )}
         </div>
       )}
@@ -297,11 +330,11 @@ export default function ShapePanel({
           {userStickers.map((st) => (
             <div key={st.id} className="shape-item" style={{ position: 'relative' }} title={st.name} onClick={() => { setForceLibrary(false); onAddStickerUrl?.(st.src, st.name); }}>
               <img src={st.src} alt={st.name} style={{ width: 30, height: 30, objectFit: 'contain' }} />
-              <button className="asset-del-btn" title="ডিলিট করুন" onClick={(e) => handleDeleteSticker(e, st.id)}><X size={10} /></button>
+              <button className="asset-del-btn" title="Delete" onClick={(e) => handleDeleteSticker(e, st.id)}><X size={10} /></button>
             </div>
           ))}
           {userStickers.length === 0 && (
-            <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>"+ স্টিকার" দিয়ে নিজের PNG/SVG স্টিকার যোগ করুন।</div>
+            <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>Tap "+ Sticker" to add your own.</div>
           )}
         </div>
       )}

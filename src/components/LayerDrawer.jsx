@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   GripVertical, Lock, Unlock, SquarePen,
   Eye, EyeOff, Trash2, X, Layers,
-  CheckSquare, Square, ArrowUp, ArrowDown, Check, Copy
+  CheckSquare, Square, ArrowUp, ArrowDown, Check, Copy, Move
 } from 'lucide-react';
 import { renderShapeSVG } from './CanvasArea';
 
@@ -38,6 +38,7 @@ export default function LayerDrawer({
   onDeleteLayer,
   onReorderLayers,
   onMergeLayers,
+  onStartGroupMove,
   onMultiDelete,
   onMultiLock,
   onMultiToggleVisible
@@ -109,6 +110,14 @@ export default function LayerDrawer({
     } finally {
       setMerging(false);
     }
+  };
+
+  const handleRunGroupMove = () => {
+    if (validMultiIds.length < 2) return;
+    onStartGroupMove?.(validMultiIds);
+    setMultiIds([]);
+    setMultiMode(false);
+    onClose?.();
   };
 
   const handleGripDown = (e, id, dispIdx) => {
@@ -442,6 +451,16 @@ export default function LayerDrawer({
               title="Merge Layers"
             >
               <MergeLayersIcon size={16} />
+            </button>
+
+            <button
+              className={`footer-tool-btn ${validMultiIds.length >= 2 ? 'active' : ''}`}
+              style={{ opacity: validMultiIds.length >= 2 ? 1 : 0.4 }}
+              disabled={validMultiIds.length < 2}
+              onClick={handleRunGroupMove}
+              title="Group Move"
+            >
+              <Move size={15} />
             </button>
 
             <button

@@ -18,6 +18,8 @@ export default function TopBar({
   coachIssueCount = 0,
   onExportAdp,
   onSaveImage,
+  onSaveDraft,
+  onOpenDrafts,
   onFullscreenPreview,
   onOpenAdp,
   onBackupData,
@@ -26,6 +28,8 @@ export default function TopBar({
   autoSaveEnabled,
   onToggleAutoSave,
   watermarkEnabled,
+  canInstallApp,
+  onInstallApp,
   onOpenWatermark,
   onEditSelected,
   onDeleteSelected,
@@ -140,6 +144,9 @@ export default function TopBar({
 
             {openMenu === 'save' && (
               <div className="topbar-dropdown-menu">
+                <button className="dropdown-item" onClick={() => runAction(onSaveDraft)}>
+                  <FolderOpen size={15} color="#38bdf8" /> <span>Save as Draft</span>
+                </button>
                 <button className="dropdown-item" onClick={() => runAction(onExportAdp)}>
                   <FileArchive size={15} /> <span>Save as .adp</span>
                 </button>
@@ -164,9 +171,17 @@ export default function TopBar({
                 <button className="dropdown-item" onClick={() => runAction(onFullscreenPreview)}>
                   <Maximize2 size={15} /> <span>Fullscreen View</span>
                 </button>
+                <button className="dropdown-item" onClick={() => runAction(onOpenDrafts)}>
+                  <FolderOpen size={15} color="#38bdf8" /> <span>My Drafts</span>
+                </button>
                 <button className="dropdown-item" onClick={() => runAction(onOpenAdp)}>
                   <FolderOpen size={15} /> <span>Open .adp</span>
                 </button>
+                {canInstallApp && (
+                  <button className="dropdown-item" onClick={() => runAction(onInstallApp)}>
+                    <Download size={15} color="#38bdf8" /> <span>Install App</span>
+                  </button>
+                )}
                 <button className="dropdown-item" onClick={() => runAction(onOpenWatermark)}>
                   <Stamp size={15} color={watermarkEnabled ? '#38bdf8' : '#94a3b8'} />
                   <span>Watermark: {watermarkEnabled ? 'On' : 'Off'}</span>

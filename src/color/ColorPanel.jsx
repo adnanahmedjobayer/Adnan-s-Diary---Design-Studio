@@ -1,114 +1,47 @@
 import React from 'react';
-import ColorPickerStrip from './ColorPickerStrip';
+import { Sparkles } from 'lucide-react';
 
-export default function ColorPanel({ selectedLayer, updateLayer, bgConfig, setBgConfig }) {
-  const isText = selectedLayer?.type === 'text';
-  const isShape = selectedLayer?.type === 'shape';
-  const isBgFallback = !selectedLayer;
-  const canGrad = isText || isShape || isBgFallback;
-
-  const isBgGrad =
-    typeof bgConfig.gradient === 'string' &&
-    (bgConfig.gradient.includes('linear-gradient') || bgConfig.gradient.includes('radial-gradient'));
-
-  const isGradValue = isText
-    ? selectedLayer.colorMode === 'gradient'
-    : isShape
-    ? typeof selectedLayer.color === 'string' &&
-      (selectedLayer.color.includes('linear-gradient') || selectedLayer.color.includes('radial-gradient'))
-    : isBgFallback
-    ? isBgGrad
-    : false;
-
-  const solidVal = isText
-    ? selectedLayer.color || '#f8fafc'
-    : isShape && !isGradValue
-    ? selectedLayer.color || '#fda4af'
-    : isBgFallback && !isBgGrad
-    ? bgConfig.gradient || '#1e1b2e'
-    : '#f8fafc';
-
-  const gradCss = isText
-    ? selectedLayer.gradCss || ''
-    : isShape && isGradValue
-    ? selectedLayer.color
-    : isBgFallback && isBgGrad
-    ? bgConfig.gradient
-    : '';
-
+export default function ColorPanel() {
   return (
-    <>
-      <div className="strip-header">
-        <span>Color & Brightness</span>
-        <span>
-          {isText
-            ? 'Text'
-            : isShape
-            ? 'Shape'
-            : selectedLayer
-            ? 'Media Layer'
-            : 'Background'}
-        </span>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        textAlign: 'center',
+        padding: '16px 12px',
+        background: 'linear-gradient(135deg, rgba(30, 41, 59, 0.72) 0%, rgba(15, 23, 42, 0.9) 100%)',
+        border: '1px solid rgba(56, 189, 248, 0.28)',
+        borderRadius: 14,
+        gap: 6
+      }}
+    >
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '4px 10px',
+          borderRadius: 999,
+          background: 'rgba(56, 189, 248, 0.14)',
+          border: '1px solid rgba(56, 189, 248, 0.35)',
+          color: '#38bdf8',
+          fontSize: 10,
+          fontWeight: 800,
+          letterSpacing: 0.4
+        }}
+      >
+        <Sparkles size={12} /> COMING SOON
       </div>
 
-      <ColorPickerStrip
-        allowGradient={canGrad}
-        colorMode={isGradValue ? 'gradient' : 'solid'}
-        solidValue={solidVal}
-        gradientCss={gradCss}
-        onModeChange={(m) => {
-          if (isText) updateLayer(selectedLayer.id, { colorMode: m, textureSrc: null });
-        }}
-        onSelectSolid={(hex) => {
-          if (isText) {
-            updateLayer(selectedLayer.id, { colorMode: 'solid', color: hex, textureSrc: null });
-          } else if (isShape) {
-            updateLayer(selectedLayer.id, { color: hex });
-          } else if (isBgFallback) {
-            setBgConfig({
-              ...bgConfig,
-              transparent: false,
-              useImage: false,
-              gradient: hex,
-              overlayGradient: 'none'
-            });
-          }
-        }}
-        onSelectGradient={(g) => {
-          if (isText) {
-            updateLayer(selectedLayer.id, {
-              colorMode: 'gradient',
-              textureSrc: null,
-              gradCss: g.css,
-              gradAngle: g.angle,
-              gradColor1: g.color1,
-              gradColor2: g.color2,
-              gradStops: g.stops
-            });
-          } else if (isShape) {
-            updateLayer(selectedLayer.id, { color: g.css });
-          } else if (isBgFallback) {
-            setBgConfig({
-              ...bgConfig,
-              transparent: false,
-              useImage: false,
-              gradient: g.css,
-              overlayGradient: 'none'
-            });
-          }
-        }}
-      />
-
-      <div className="slider-row">
-        <span>Brightness: {bgConfig.brightness ?? 85}%</span>
-        <input
-          type="range"
-          min="30"
-          max="130"
-          value={bgConfig.brightness ?? 85}
-          onChange={(e) => setBgConfig({ ...bgConfig, brightness: Number(e.target.value) })}
-        />
+      <div style={{ fontSize: 14, fontWeight: 800, color: '#f8fafc' }}>
+        Online Community
       </div>
-    </>
+
+      <div style={{ fontSize: 11, color: '#94a3b8', maxWidth: 280, lineHeight: 1.4 }}>
+        Explore, share, and download themes, stickers, and designs from creators.
+      </div>
+    </div>
   );
 }

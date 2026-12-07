@@ -20,10 +20,10 @@ const SIZE_PRESETS = [
 ];
 
 const VIGNETTE_PRESETS = [
-  { id: 'none', label: 'বন্ধ', value: 'none' },
-  { id: 'soft', label: 'হালকা', value: 'radial-gradient(circle, rgba(0,0,0,0.05) 35%, rgba(0,0,0,0.45) 100%)' },
-  { id: 'med', label: 'মাঝারি', value: 'radial-gradient(circle, rgba(0,0,0,0.15) 30%, rgba(10,10,18,0.78) 100%)' },
-  { id: 'dark', label: 'গাঢ়', value: 'radial-gradient(circle, rgba(0,0,0,0.22) 18%, rgba(5,5,10,0.92) 100%)' }
+  { id: 'none', label: 'Off', value: 'none' },
+  { id: 'soft', label: 'Soft', value: 'radial-gradient(circle, rgba(0,0,0,0.05) 35%, rgba(0,0,0,0.45) 100%)' },
+  { id: 'med', label: 'Medium', value: 'radial-gradient(circle, rgba(0,0,0,0.15) 30%, rgba(10,10,18,0.78) 100%)' },
+  { id: 'dark', label: 'Dark', value: 'radial-gradient(circle, rgba(0,0,0,0.22) 18%, rgba(5,5,10,0.92) 100%)' }
 ];
 
 const BG_NAV_ITEMS = [
@@ -81,7 +81,7 @@ export default function BackgroundPanel({
         imageOpacity: 0.85
       });
     } catch {
-      alert('ছবি লোড করা যায়নি');
+      alert('Failed to load image');
     } finally {
       e.target.value = '';
     }
@@ -98,7 +98,7 @@ export default function BackgroundPanel({
     }
     if (id === 'crop') {
       if (!bgConfig.useImage || !bgConfig.imageSrc) {
-        alert('ক্রপ করার জন্য আগে একটি ব্যাকগ্রাউন্ড ছবি সেট করুন।');
+        alert('Set a background image first to crop');
         return;
       }
       onOpenCropModal?.();
@@ -124,7 +124,7 @@ export default function BackgroundPanel({
       setUserBgs((prev) => prev.filter((x) => x.id !== item.id));
     };
     if (onRequestDelete) {
-      onRequestDelete(`"${item.name}" ব্যাকগ্রাউন্ডটি কি ডিলিট করতে চান?`, doDelete);
+      onRequestDelete(`Delete "${item.name}"?`, doDelete);
     } else {
       doDelete();
     }
@@ -135,8 +135,8 @@ export default function BackgroundPanel({
       ...bgConfig,
       imageOpacity: 0.75,
       blur: 0,
-      brightness: 85,
-      contrast: 110,
+      brightness: 100,
+      contrast: 100,
       overlayGradient: VIGNETTE_PRESETS[2].value
     });
   };
@@ -194,30 +194,30 @@ export default function BackgroundPanel({
             </button>
             <div style={{ display: 'flex', gap: 6 }}>
               {activeTool === 'effects' && !bgConfig.transparent && (
-                <button className="px-back-btn" onClick={resetBgEffects} title="রিসেট">
-                  <RotateCcw size={12} /> রিসেট
+                <button className="px-back-btn" onClick={resetBgEffects} title="Reset">
+                  <RotateCcw size={12} /> Reset
                 </button>
               )}
               {activeTool === 'patterns' && pat.id !== 'none' && (
                 <button
                   className="px-back-btn"
                   onClick={() => setBgConfig({ ...bgConfig, pattern: { ...DEFAULT_PATTERN } })}
-                  title="প্যাটার্ন বন্ধ"
+                  title="Off"
                 >
-                  <RotateCcw size={12} /> বন্ধ
+                  <RotateCcw size={12} /> Off
                 </button>
               )}
               {activeTool === 'filters' && mood.id !== 'none' && (
                 <button
                   className="px-back-btn"
                   onClick={() => setBgConfig({ ...bgConfig, moodFilter: { ...DEFAULT_MOOD_FILTER } })}
-                  title="ফিল্টার বন্ধ"
+                  title="Off"
                 >
-                  <RotateCcw size={12} /> বন্ধ
+                  <RotateCcw size={12} /> Off
                 </button>
               )}
               <button className="px-back-btn" style={{ background: '#0284c7' }} onClick={() => setActiveTool(null)}>
-                <Check size={13} /> ঠিক আছে
+                <Check size={13} /> Done
               </button>
             </div>
           </div>
@@ -294,7 +294,7 @@ export default function BackgroundPanel({
                     onSelectSolid={(hex) => updatePattern({ color: hex })}
                   />
                   <StepperSlider
-                    label="সাইজ"
+                    label="Size"
                     value={pat.size ?? 24}
                     min={12}
                     max={60}
@@ -302,7 +302,7 @@ export default function BackgroundPanel({
                     onChange={(v) => updatePattern({ size: v })}
                   />
                   <StepperSlider
-                    label="স্বচ্ছতা"
+                    label="Opacity"
                     value={pat.opacity ?? 28}
                     min={5}
                     max={85}
@@ -311,7 +311,7 @@ export default function BackgroundPanel({
                   />
                   {pat.id !== 'checker' && pat.id !== 'grain' && (
                     <StepperSlider
-                      label="পুরুত্ব"
+                      label="Width"
                       value={pat.thickness ?? 1}
                       min={1}
                       max={4}
@@ -351,7 +351,7 @@ export default function BackgroundPanel({
 
               {mood.id && mood.id !== 'none' && (
                 <StepperSlider
-                  label="তীব্রতা"
+                  label="Amount"
                   value={mood.intensity ?? 80}
                   min={10}
                   max={100}
@@ -381,7 +381,7 @@ export default function BackgroundPanel({
                 <input type="number" className="px-size-input" value={customW} onChange={(e) => setCustomW(e.target.value)} />
                 <span style={{ fontSize: 11 }}>H:</span>
                 <input type="number" className="px-size-input" value={customH} onChange={(e) => setCustomH(e.target.value)} />
-                <button className="chip-btn active" style={{ padding: '4px 10px', fontSize: 11 }} onClick={applyCustomSize}>সেট</button>
+                <button className="chip-btn active" style={{ padding: '4px 10px', fontSize: 11 }} onClick={applyCustomSize}>Set</button>
               </div>
             </div>
           )}
@@ -390,12 +390,12 @@ export default function BackgroundPanel({
             <div className="px-editor-body">
               {bgConfig.transparent ? (
                 <div style={{ fontSize: 11, color: '#94a3b8', padding: '10px 2px' }}>
-                  ট্রান্সপারেন্ট ব্যাকগ্রাউন্ডে ইফেক্ট কাজ করে না।
+                  Effects are disabled on transparent background.
                 </div>
               ) : (
                 <>
                   <div className="px-mini-grid" style={{ marginBottom: 6 }}>
-                    <span style={{ fontSize: 11, color: '#94a3b8' }}>ভিনিয়েট শেড:</span>
+                    <span style={{ fontSize: 11, color: '#94a3b8' }}>Vignette:</span>
                     {VIGNETTE_PRESETS.map((v) => {
                       const isCur =
                         v.value === 'none'
@@ -414,10 +414,27 @@ export default function BackgroundPanel({
                     })}
                   </div>
 
-                  {bgConfig.useImage ? (
+                  <StepperSlider
+                    label="Brightness"
+                    value={bgConfig.brightness ?? 100}
+                    min={30}
+                    max={150}
+                    unit="%"
+                    onChange={(v) => setBgConfig({ ...bgConfig, brightness: v })}
+                  />
+                  <StepperSlider
+                    label="Contrast"
+                    value={bgConfig.contrast ?? 100}
+                    min={50}
+                    max={180}
+                    unit="%"
+                    onChange={(v) => setBgConfig({ ...bgConfig, contrast: v })}
+                  />
+
+                  {bgConfig.useImage && (
                     <>
                       <StepperSlider
-                        label="ব্লার"
+                        label="Blur"
                         value={bgConfig.blur ?? 0}
                         min={0}
                         max={20}
@@ -425,34 +442,14 @@ export default function BackgroundPanel({
                         onChange={(v) => setBgConfig({ ...bgConfig, blur: v })}
                       />
                       <StepperSlider
-                        label="অপাসিটি"
+                        label="Opacity"
                         value={Math.round((bgConfig.imageOpacity ?? 0.65) * 100)}
                         min={10}
                         max={100}
                         unit="%"
                         onChange={(v) => setBgConfig({ ...bgConfig, imageOpacity: v / 100 })}
                       />
-                      <StepperSlider
-                        label="ব্রাইটনেস"
-                        value={bgConfig.brightness ?? 85}
-                        min={30}
-                        max={150}
-                        unit="%"
-                        onChange={(v) => setBgConfig({ ...bgConfig, brightness: v })}
-                      />
-                      <StepperSlider
-                        label="কনট্রাস্ট"
-                        value={bgConfig.contrast ?? 110}
-                        min={50}
-                        max={180}
-                        unit="%"
-                        onChange={(v) => setBgConfig({ ...bgConfig, contrast: v })}
-                      />
                     </>
-                  ) : (
-                    <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
-                      ব্লার, অপাসিটি ও ব্রাইটনেস ইফেক্ট ব্যবহার করতে Bg Images বা Gallery থেকে একটি ছবি সেট করুন।
-                    </div>
                   )}
                 </>
               )}
@@ -463,10 +460,10 @@ export default function BackgroundPanel({
             <div className="px-editor-body">
               <div className="px-mini-grid" style={{ marginBottom: 6 }}>
                 <button className={`px-toggle-pill ${imgTab === 'default' ? 'on' : ''}`} onClick={() => setImgTab('default')}>
-                  ডিফল্ট ({libBgs.length})
+                  Default ({libBgs.length})
                 </button>
                 <button className={`px-toggle-pill ${imgTab === 'user' ? 'on' : ''}`} onClick={() => setImgTab('user')}>
-                  আমার ফাইল ({userBgs.length})
+                  My Files ({userBgs.length})
                 </button>
               </div>
 
@@ -484,7 +481,7 @@ export default function BackgroundPanel({
                     </div>
                   ))}
                   {libBgs.length === 0 && (
-                    <span style={{ fontSize: 11, color: '#64748b' }}>src/library/backgrounds/ ফোল্ডারে ছবি রাখুন।</span>
+                    <span style={{ fontSize: 11, color: '#64748b' }}>No default backgrounds found.</span>
                   )}
                 </div>
               ) : (
@@ -497,12 +494,12 @@ export default function BackgroundPanel({
                       onClick={() => setBgConfig({ ...bgConfig, id: b.id, transparent: false, useImage: true, imageSrc: b.imageSrc, imageOpacity: 0.85 })}
                     >
                       <img src={b.imageSrc} alt={b.name} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', borderRadius: 10 }} />
-                      <button className="asset-del-btn" onClick={(e) => handleDeleteUserBg(e, b)} title="ডিলিট"><X size={10} /></button>
+                      <button className="asset-del-btn" onClick={(e) => handleDeleteUserBg(e, b)} title="Delete"><X size={10} /></button>
                       <span style={{ fontSize: 9 }}>{b.name}</span>
                     </div>
                   ))}
                   {userBgs.length === 0 && (
-                    <span style={{ fontSize: 11, color: '#64748b' }}>"From Gallery" দিয়ে আপলোড করা ছবি এখানে থাকবে।</span>
+                    <span style={{ fontSize: 11, color: '#64748b' }}>Upload from Gallery to save here.</span>
                   )}
                 </div>
               )}

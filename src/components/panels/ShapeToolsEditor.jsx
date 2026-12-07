@@ -363,12 +363,21 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
   }
 
   if (tool === 'size') {
+    const domH = typeof document !== "undefined" ? document.querySelector(`[data-layer-id="${layer.id}"]`)?.offsetHeight : null;
+    const curH = Math.round(layer.height || domH || layer.width || 110);
     return (
       <div className="px-editor-body">
-        <StepperSlider label="Width" value={Math.round(layer.width || 110)} min={20} max={320} unit="px" onChange={(v) => patch({ width: v })} />
-        {layer.type === 'shape' && (
-          <StepperSlider label="Height" value={Math.round(layer.height || layer.width || 110)} min={20} max={320} unit="px" onChange={(v) => patch({ height: v })} />
-        )}
+        <StepperSlider label="Width" value={Math.round(layer.width || 110)} min={20} max={360} unit="px" onChange={(v) => patch({ width: v })} />
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ flex: 1 }}>
+            <StepperSlider label="Height" value={curH} min={20} max={360} unit="px" onChange={(v) => patch({ height: v })} />
+          </div>
+          {layer.type !== 'shape' && layer.height && (
+            <button className="chip-btn" style={{ padding: "4px 8px", fontSize: 10, marginTop: 6, borderColor: "#38bdf8", color: "#38bdf8" }} onClick={() => patch({ height: null })}>
+              Auto
+            </button>
+          )}
+        </div>
       </div>
     );
   }
