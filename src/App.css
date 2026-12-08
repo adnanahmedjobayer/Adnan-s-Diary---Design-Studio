@@ -763,29 +763,33 @@ body {
 }
 
 .draw-toolbar {
-  margin-top: 8px;
-  width: 330px;
+  margin: 8px auto 0;
+  width: min(320px, calc(100% - 12px));
   background: #161c28;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 14px;
   padding: 7px 10px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   z-index: 65;
+  box-sizing: border-box;
 }
 
 .draw-colors {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
 .draw-actions {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .draw-btn {
@@ -1474,4 +1478,37 @@ body {
   justify-content: center;
   color: #ffffff;
   flex-shrink: 0;
+}
+
+.app-toast {
+  position: fixed;
+  bottom: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 350;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+  max-width: 90vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  animation: fadeIn 0.16s ease-out;
+}
+
+.app-toast.is-error {
+  border-color: rgba(244, 63, 94, 0.65);
+  color: #fecdd3;
+}
+
+.app-toast.is-success {
+  border-color: rgba(74, 222, 128, 0.6);
+  color: #bbf7d0;
 }

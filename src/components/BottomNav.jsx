@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { Sparkles, Type, Shapes, Image as ImageIcon, Globe } from 'lucide-react';
 
-export default function BottomNav({ activeTab, setActiveTab }) {
+const BottomNav = memo(function BottomNav({ activeTab, setActiveTab }) {
   const navItems = [
     { id: 0, label: 'Themes', icon: <Sparkles size={18} /> },
     { id: 1, label: 'Text', icon: <Type size={18} /> },
@@ -24,4 +24,6 @@ export default function BottomNav({ activeTab, setActiveTab }) {
       ))}
     </nav>
   );
-}
+});
+
+export default BottomNav;

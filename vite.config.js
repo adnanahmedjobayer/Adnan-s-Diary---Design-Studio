@@ -60,7 +60,7 @@ function offlinePwaPlugin() {
       };
 
       const allFiles = Array.from(new Set(['/', ...walk(outDir)]));
-      const isAiChunk = (u) => /vendor-ai/i.test(u);
+      const isAiChunk = (u) => /vendor-ai|vendor-firebase/i.test(u);
       const coreUrls = allFiles.filter(
         (u) => (!isAiChunk(u) && /\.(html|js|css|webmanifest)$/i.test(u)) || u === '/'
       );
@@ -158,6 +158,7 @@ function offlinePwaPlugin() {
         "self.addEventListener('fetch', (event) => {",
         '  const req = event.request;',
         "  if (req.method !== 'GET' || !req.url.startsWith('http')) return;",
+        "  if (req.url.includes('googleapis.com') || req.url.includes('firebaseio.com') || req.url.includes('script.google.com') || req.url.includes('script.googleusercontent.com') || req.url.includes('/__/auth')) return;",
         '',
         "  if (req.mode === 'navigate') {",
         '    event.respondWith(',
@@ -211,6 +212,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('@tensorflow')) return 'vendor-ai';
+          if (id.includes('firebase')) return 'vendor-firebase';
           if (id.includes('jszip')) return 'vendor-zip';
         }
       }

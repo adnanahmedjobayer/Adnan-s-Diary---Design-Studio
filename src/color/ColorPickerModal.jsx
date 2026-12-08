@@ -14,6 +14,7 @@ import {
   sampleCurrentCanvas,
   saveUserSolid
 } from './colorPalette';
+import { showToast } from '../utils/mediaCache';
 import './ColorStudio.css';
 
 const CANVAS_SIZE = 196;
@@ -21,6 +22,8 @@ const RING_OUTER = 95;
 const RING_INNER = 77;
 const SQ_HALF = 50;
 const FORMATS = ['hex8', 'rgba', 'hsla'];
+let cachedWheelCanvas = null;
+let cachedRingCanvas = null;
 
 function toHsvState(colorStr, allowAlpha) {
   const parsed = parseAnyColor(colorStr) || { r: 255, g: 193, b: 7, a: 1 };
@@ -52,8 +55,6 @@ export default function ColorPickerModal({
   const [loupe, setLoupe] = useState(null);
 
   const pickerCanvasRef = useRef(null);
-  const wheelCacheRef = useRef(null);
-  const ringCacheRef = useRef(null);
   const dragModeRef = useRef(null);
   const trackDragRef = useRef(null);
   const snapImgRef = useRef(null);
@@ -85,8 +86,8 @@ export default function ColorPickerModal({
 
   const ensureWheelCache = (dpr) => {
     const px = Math.round(CANVAS_SIZE * dpr);
-    if (wheelCacheRef.current && wheelCacheRef.current.width === px) {
-      return wheelCacheRef.current;
+    if (cachedWheelCanvas && cachedWheelCanvas.width === px) {
+      return cachedWheelCanvas;
     }
     const off = document.createElement('canvas');
     off.width = px;
@@ -117,14 +118,14 @@ export default function ColorPickerModal({
       }
     }
     oCtx.putImageData(img, 0, 0);
-    wheelCacheRef.current = off;
+    cachedWheelCanvas = off;
     return off;
   };
 
   const ensureRingCache = (dpr) => {
     const px = Math.round(CANVAS_SIZE * dpr);
-    if (ringCacheRef.current && ringCacheRef.current.width === px) {
-      return ringCacheRef.current;
+    if (cachedRingCanvas && cachedRingCanvas.width === px) {
+      return cachedRingCanvas;
     }
     const off = document.createElement('canvas');
     off.width = px;
@@ -157,7 +158,7 @@ export default function ColorPickerModal({
       }
     }
     oCtx.putImageData(img, 0, 0);
-    ringCacheRef.current = off;
+    cachedRingCanvas = off;
     return off;
   };
 
@@ -352,7 +353,10 @@ export default function ColorPickerModal({
 
   const handleOpenEyedropper = async () => {
     const canvas = await sampleCurrentCanvas();
-    if (!canvas) return;
+    if (!canvas) {
+      showToast('Unable to sample canvas', 'error');
+      return;
+    }
     setEyeSnap({
       url: canvas.toDataURL('image/png'),
       canvas

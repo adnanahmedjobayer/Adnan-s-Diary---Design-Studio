@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { getLibraryFonts } from '../../library/fonts/loadFonts';
 import { deleteUserAsset, getUserAssets, saveUserFont } from '../../utils/userLibrary';
+import { showToast } from '../../utils/mediaCache';
 import StepperSlider from './StepperSlider';
 import ColorPickerStrip from '../../color/ColorPickerStrip';
 
@@ -204,7 +205,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
         setFontTab('user');
         patch({ font: saved.name });
       } catch {
-        alert('Invalid .ttf or .otf font file');
+        showToast('Invalid .ttf or .otf font file', 'error');
       } finally {
         e.target.value = '';
       }

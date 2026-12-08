@@ -8,6 +8,7 @@ import {
 import { renderShapeSVG } from '../CanvasArea';
 import { getLibraryStickers } from '../../library/stickers/loadStickers';
 import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../../utils/userLibrary';
+import { showToast } from '../../utils/mediaCache';
 import ShapeStylePresets from './ShapeStylePresets';
 import ShapeToolsEditor from './ShapeToolsEditor';
 
@@ -133,7 +134,7 @@ export default function ShapePanel({
       setForceLibrary(false);
       onAddStickerUrl?.(saved.src, saved.name);
     } catch {
-      alert('Failed to load sticker');
+      showToast('Failed to load sticker', 'error');
     } finally {
       e.target.value = '';
     }

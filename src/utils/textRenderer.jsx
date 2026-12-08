@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { memo, useEffect, useId, useMemo, useState } from 'react';
 import {
   gradientToCss,
   parseAnyColor,
@@ -256,7 +256,7 @@ function buildCanvasGradientForBox(ctx, gradInfo, x0, y0, boxW, boxH) {
   return grad;
 }
 
-export function TextLayerContent({ layer, canvasBoxW = 330 }) {
+export const TextLayerContent = memo(function TextLayerContent({ layer, canvasBoxW = 330 }) {
   const rawId = useId().replace(/:/g, '');
   const [fontTick, setFontTick] = useState(0);
 
@@ -334,12 +334,20 @@ export function TextLayerContent({ layer, canvasBoxW = 330 }) {
       ? `drop-shadow(${layer.shadowX ?? 0}px ${layer.shadowY ?? 3}px ${Math.max(1, Math.round((layer.shadowBlur ?? 10) / 2))}px ${layer.shadowColor || 'rgba(0,0,0,0.85)'})`
       : undefined;
 
-  const transform3d = [
-    'perspective(420px)',
-    `rotateX(${layer.rotateX ?? 0}deg)`,
-    `rotateY(${layer.rotateY ?? 0}deg)`,
-    `skew(${layer.skewX ?? 0}deg, ${layer.skewY ?? 0}deg)`
-  ].join(' ');
+  const has3dOrSkew =
+    (layer.rotateX ?? 0) !== 0 ||
+    (layer.rotateY ?? 0) !== 0 ||
+    (layer.skewX ?? 0) !== 0 ||
+    (layer.skewY ?? 0) !== 0;
+
+  const transform3d = has3dOrSkew
+    ? [
+        'perspective(420px)',
+        `rotateX(${layer.rotateX ?? 0}deg)`,
+        `rotateY(${layer.rotateY ?? 0}deg)`,
+        `skew(${layer.skewX ?? 0}deg, ${layer.skewY ?? 0}deg)`
+      ].join(' ')
+    : undefined;
 
   const boxStyle = {
     position: 'relative',
@@ -350,8 +358,7 @@ export function TextLayerContent({ layer, canvasBoxW = 330 }) {
     backgroundColor: layer.textBgEnabled ? (layer.textBgColor || '#0f172a') : 'transparent',
     borderRadius: layer.textBgEnabled ? `${layer.textBgRadius ?? 8}px` : 0,
     opacity: layer.opacity ?? 1,
-    transform: transform3d,
-    transformStyle: 'preserve-3d'
+    ...(transform3d ? { transform: transform3d, transformStyle: 'preserve-3d' } : {})
   };
 
   const isJustify = align === 'justify';
@@ -555,7 +562,7 @@ export function TextLayerContent({ layer, canvasBoxW = 330 }) {
       )}
     </div>
   );
-}
+});
 
 function drawRoundedRect(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w / 2, h / 2);

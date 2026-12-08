@@ -4,6 +4,7 @@ import {
   FlipHorizontal, FlipVertical, Pipette, X
 } from 'lucide-react';
 import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../../utils/moodFilters';
+import { showToast } from '../../utils/mediaCache';
 import StepperSlider from './StepperSlider';
 import ColorPickerStrip from '../../color/ColorPickerStrip';
 
@@ -145,7 +146,7 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
         src: outUrl
       });
     } catch {
-      alert('Failed to process image');
+      showToast('Failed to process image', 'error');
     } finally {
       if (seq === ecSeqRef.current) setEcBusy(false);
     }

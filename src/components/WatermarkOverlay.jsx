@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { memo } from 'react';
 
-export default function WatermarkOverlay({ wm, boxW = 330 }) {
+const WatermarkOverlay = memo(function WatermarkOverlay({ wm, boxW = 330 }) {
   if (!wm || !wm.enabled) return null;
   if (wm.mode === 'text' && !(wm.text || '').trim()) return null;
   if (wm.mode === 'image' && !wm.imageSrc) return null;
@@ -105,4 +105,6 @@ export default function WatermarkOverlay({ wm, boxW = 330 }) {
       {wm.text}
     </div>
   );
-}
+});
+
+export default WatermarkOverlay;

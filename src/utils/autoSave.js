@@ -1,8 +1,9 @@
+import { blobUrlToDataUrl } from './mediaCache';
+
 const DB_NAME = 'adnans_diary_db';
 const STORE_NAME = 'autosave';
 const PROJECT_KEY = 'latest-project';
 
-const blobDataUrlCache = new Map();
 let lastSavedSig = '';
 
 function openDB() {
@@ -19,39 +20,26 @@ function openDB() {
   });
 }
 
-async function blobUrlToDataUrl(src) {
-  if (!src || !src.startsWith('blob:')) return src;
-  if (blobDataUrlCache.has(src)) {
-    return blobDataUrlCache.get(src);
-  }
-  try {
-    const res = await fetch(src);
-    const blob = await res.blob();
-    const dataUrl = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result || src);
-      reader.readAsDataURL(blob);
-    });
-    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
-      if (blobDataUrlCache.size >= 40) {
-        const oldestKey = blobDataUrlCache.keys().next().value;
-        blobDataUrlCache.delete(oldestKey);
-      }
-      blobDataUrlCache.set(src, dataUrl);
-    }
-    return dataUrl;
-  } catch {
-    return src;
-  }
+function summarizeStr(s) {
+  if (!s || typeof s !== 'string') return '';
+  if (s.length <= 64) return s;
+  return `${s.length}:${s.slice(0, 24)}:${s.slice(-16)}`;
 }
 
 function buildStateSignature(bgConfig, layers, canvasSize) {
   try {
+    const bgLite = { ...bgConfig, imageSrc: summarizeStr(bgConfig?.imageSrc) };
+    const layersLite = (layers || []).map((l) => ({
+      ...l,
+      src: summarizeStr(l.src),
+      rawSrc: summarizeStr(l.rawSrc),
+      textureSrc: summarizeStr(l.textureSrc)
+    }));
     return JSON.stringify({
       w: canvasSize?.width || 1080,
       h: canvasSize?.height || 1080,
-      bg: bgConfig,
-      layers
+      bg: bgLite,
+      layers: layersLite
     });
   } catch {
     return String(Date.now());

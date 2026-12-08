@@ -1,8 +1,8 @@
+import { blobUrlToDataUrl } from './mediaCache';
+
 const DB_NAME = 'adnans_drafts_db';
 const STORE_NAME = 'drafts';
 const DRAFTS_EVENT = 'adnans-drafts-updated';
-
-const blobCache = new Map();
 
 function openDraftsDB() {
   return new Promise((resolve, reject) => {
@@ -16,30 +16,6 @@ function openDraftsDB() {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
-}
-
-async function toSafeDataUrl(src) {
-  if (!src || !src.startsWith('blob:')) return src;
-  if (blobCache.has(src)) return blobCache.get(src);
-  try {
-    const res = await fetch(src);
-    const blob = await res.blob();
-    const out = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result || src);
-      reader.readAsDataURL(blob);
-    });
-    if (typeof out === 'string' && out.startsWith('data:')) {
-      if (blobCache.size >= 40) {
-        const oldest = blobCache.keys().next().value;
-        blobCache.delete(oldest);
-      }
-      blobCache.set(src, out);
-    }
-    return out;
-  } catch {
-    return src;
-  }
 }
 
 function notifyDrafts() {
@@ -79,7 +55,7 @@ export async function saveProjectDraft({
 }) {
   const cleanBg = { ...bgConfig };
   if (cleanBg.imageSrc) {
-    cleanBg.imageSrc = await toSafeDataUrl(cleanBg.imageSrc);
+    cleanBg.imageSrc = await blobUrlToDataUrl(cleanBg.imageSrc);
   }
 
   const cleanLayers = await Promise.all(
@@ -87,16 +63,16 @@ export async function saveProjectDraft({
       const copy = l.customShape ? { ...l, customShape: { ...l.customShape } } : { ...l };
       const origSrc = copy.src;
       if (copy.src) {
-        copy.src = await toSafeDataUrl(copy.src);
+        copy.src = await blobUrlToDataUrl(copy.src);
       }
       if (copy.rawSrc) {
         copy.rawSrc =
           copy.rawSrc === origSrc
             ? copy.src
-            : await toSafeDataUrl(copy.rawSrc);
+            : await blobUrlToDataUrl(copy.rawSrc);
       }
       if (copy.textureSrc) {
-        copy.textureSrc = await toSafeDataUrl(copy.textureSrc);
+        copy.textureSrc = await blobUrlToDataUrl(copy.textureSrc);
       }
       return copy;
     })

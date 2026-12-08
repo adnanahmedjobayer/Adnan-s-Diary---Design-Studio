@@ -6,6 +6,28 @@ import { drawPatternOnCanvas } from './patternMaker';
 import { resolveMoodFilter } from './moodFilters';
 import { parseGradientCss } from '../color/colorPalette';
 
+const decodedImgCache = new Map();
+const svgImgCache = new Map();
+
+async function loadDecodedImage(src) {
+  if (!src) throw new Error('Missing image source');
+  const existing = decodedImgCache.get(src);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    return existing;
+  }
+  const img = new Image();
+  if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+    img.crossOrigin = 'anonymous';
+  }
+  img.src = src;
+  await img.decode();
+  if (decodedImgCache.size >= 25) {
+    decodedImgCache.delete(decodedImgCache.keys().next().value);
+  }
+  decodedImgCache.set(src, img);
+  return img;
+}
+
 function drawRoundedRectPath(ctx, x, y, w, h, r) {
   const rad = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
@@ -69,6 +91,11 @@ export async function svgShapeToImage(
   strokeDash = false,
   shapeFillOff = false
 ) {
+  const key = JSON.stringify([shapeId, color, strokeColor, strokeWidth, customShape, strokeDash, shapeFillOff]);
+  const cachedSvg = svgImgCache.get(key);
+  if (cachedSvg && cachedSvg.complete && cachedSvg.naturalWidth > 0) {
+    return cachedSvg;
+  }
   const seed = `exp_${Math.random().toString(36).slice(2, 7)}`;
   let svgMarkup = renderToStaticMarkup(
     renderShapeSVG(
@@ -92,6 +119,10 @@ export async function svgShapeToImage(
     const img = new Image();
     img.src = url;
     await img.decode();
+    if (svgImgCache.size >= 28) {
+      svgImgCache.delete(svgImgCache.keys().next().value);
+    }
+    svgImgCache.set(key, img);
     return img;
   } finally {
     URL.revokeObjectURL(url);
@@ -143,12 +174,7 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
     } catch {}
   } else if (isMedia && layer.src) {
     try {
-      const mImg = new Image();
-      if (!layer.src.startsWith('data:') && !layer.src.startsWith('blob:')) {
-        mImg.crossOrigin = 'anonymous';
-      }
-      mImg.src = layer.src;
-      await mImg.decode();
+      const mImg = await loadDecodedImage(layer.src);
       const mRatio = (mImg.naturalHeight || 1) / (mImg.naturalWidth || 1);
       h = layer.height ? layer.height * scale : w * mRatio;
 
@@ -378,12 +404,7 @@ export async function renderCanvasToElement({
 
     if (bgConfig.useImage && bgConfig.imageSrc) {
       try {
-        const img = new Image();
-        if (!bgConfig.imageSrc.startsWith('data:') && !bgConfig.imageSrc.startsWith('blob:')) {
-          img.crossOrigin = 'anonymous';
-        }
-        img.src = bgConfig.imageSrc;
-        await img.decode();
+        const img = await loadDecodedImage(bgConfig.imageSrc);
         bCtx.save();
         bCtx.globalAlpha = bgConfig.imageOpacity ?? 0.65;
         bCtx.filter = `blur(${(bgConfig.blur ?? 0) * scale}px)`;

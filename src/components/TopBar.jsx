@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import {
   Plus, Download, Quote, Undo2, Redo2, Grid3X3,
   Layers, Edit3, Trash2, Magnet, MoreVertical,
@@ -7,7 +7,7 @@ import {
   CheckCircle2, Stamp, ZoomIn, Sparkles, Upload
 } from 'lucide-react';
 
-export default function TopBar({
+const TopBar = memo(function TopBar({
   onAddText,
   onAddSticker,
   onOpenShapes,
@@ -277,4 +277,6 @@ export default function TopBar({
       </div>
     </header>
   );
-}
+});
+
+export default TopBar;

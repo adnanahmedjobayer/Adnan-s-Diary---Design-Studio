@@ -358,7 +358,11 @@ function splitTopLevelArgs(inner) {
   return parts;
 }
 
+const gradParseCache = new Map();
+
 export function parseGradientCss(cssStr = '') {
+  if (typeof cssStr !== 'string') return null;
+  if (gradParseCache.has(cssStr)) return gradParseCache.get(cssStr);
   if (typeof cssStr !== 'string') return null;
   const isRadial = cssStr.includes('radial-gradient');
   const isLinear = cssStr.includes('linear-gradient');
@@ -411,13 +415,18 @@ export function parseGradientCss(cssStr = '') {
     };
   });
 
-  return {
+  const parsedResult = {
     type: isRadial ? 'radial' : 'linear',
     angle,
     cx,
     cy,
     stops
   };
+  if (gradParseCache.size >= 24) {
+    gradParseCache.delete(gradParseCache.keys().next().value);
+  }
+  gradParseCache.set(cssStr, parsedResult);
+  return parsedResult;
 }
 
 export function hasBgTransparency(value = '') {
@@ -430,9 +439,6 @@ export function hasBgTransparency(value = '') {
   return parsedCol ? parsedCol.a < 0.99 : false;
 }
 
-export function parseLinearGradient(cssStr = '') {
-  return parseGradientCss(cssStr);
-}
 
 function notifyPaletteChange() {
   window.dispatchEvent(new CustomEvent(PALETTE_EVENT));

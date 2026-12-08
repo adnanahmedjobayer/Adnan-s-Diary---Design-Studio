@@ -4,8 +4,6 @@ const fontFiles = import.meta.glob('./**/*.{ttf,otf,woff,woff2}', {
   import: 'default'
 });
 
-const customSessionFonts = [];
-
 function cleanFontName(fileName) {
   return fileName
     .replace(/\.[^/.]+$/, '')
@@ -14,14 +12,13 @@ function cleanFontName(fileName) {
 }
 
 export function getLibraryFonts() {
-  const fromFolder = Object.entries(fontFiles).map(([path, url]) => {
+  return Object.entries(fontFiles).map(([path, url]) => {
     const fileName = path.split('/').pop();
     return {
       name: cleanFontName(fileName),
       url
     };
   });
-  return [...customSessionFonts, ...fromFolder];
 }
 
 export function registerLibraryFonts() {
@@ -43,17 +40,4 @@ export function registerLibraryFonts() {
 }`
     )
     .join('\n');
-}
-
-// ইউজার নিজের ফোন থেকে .ttf/.otf ফন্ট লোড করলে
-export async function loadPhoneFontFile(file) {
-  const name = cleanFontName(file.name);
-  const buffer = await file.arrayBuffer();
-  const face = new FontFace(name, buffer);
-  await face.load();
-  document.fonts.add(face);
-  if (!customSessionFonts.some((f) => f.name === name)) {
-    customSessionFonts.unshift({ name, url: null, isLocal: true });
-  }
-  return name;
 }

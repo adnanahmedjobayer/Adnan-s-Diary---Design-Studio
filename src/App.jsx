@@ -15,7 +15,10 @@ import {
   loadDefaultThemePreviews
 } from './library/default-themes/loadThemes';
 import { getLibraryFonts, registerLibraryFonts } from './library/fonts/loadFonts';
-import { registerAllUserFonts } from './utils/userLibrary';
+import { registerAllUserFonts, saveUserFont, saveUserImageAsset } from './utils/userLibrary';
+import CommunityModal from './online/CommunityModal';
+import QuotesModal from './online/QuotesModal';
+import { subscribeAuth } from './online/firebaseClient';
 import {
   canShowNativeInstall,
   isIosBrowser,
@@ -27,6 +30,7 @@ import {
 } from './utils/pwa';
 import { createAdpBlob, parseAdpFile } from './utils/adpHandler';
 import { saveAutoProject, loadAutoProject, clearAutoProject } from './utils/autoSave';
+import { dataUrlToBlobUrl, showToast, subscribeToast } from './utils/mediaCache';
 import {
   deleteProjectDraft,
   getAllDrafts,
@@ -203,6 +207,7 @@ export default function App() {
   const [draftNameModal, setDraftNameModal] = useState(false);
   const [draftNameValue, setDraftNameValue] = useState('');
   const [activeDraftId, setActiveDraftId] = useState(null);
+  const pendingAfterDraftRef = useRef(null);
   const [savingDraft, setSavingDraft] = useState(false);
   const [confirmDraftSwitch, setConfirmDraftSwitch] = useState(null);
 
@@ -215,6 +220,11 @@ export default function App() {
   const [readyNotice, setReadyNotice] = useState(false);
   const [canInstall, setCanInstall] = useState(() => canShowNativeInstall());
   const [installPopupOpen, setInstallPopupOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [onlineUser, setOnlineUser] = useState(null);
+  const [communityOpen, setCommunityOpen] = useState(false);
+  const [quotesOpen, setQuotesOpen] = useState(false);
+  const [coachIssueCount, setCoachIssueCount] = useState(0);
 
   const [adpNameModal, setAdpNameModal] = useState(null);
   const [adpNameDraft, setAdpNameDraft] = useState('');
@@ -246,23 +256,21 @@ export default function App() {
   const previewW = ratio >= 1 ? 330 : Math.max(140, Math.round(330 * ratio));
   const previewH = ratio >= 1 ? Math.max(140, Math.round(330 / ratio)) : 330;
 
-  const coachIssueCount = useMemo(() => {
-    try {
-      return analyzeDesign({ bgConfig, layers }).issues.length;
-    } catch {
-      return 0;
-    }
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        setCoachIssueCount(analyzeDesign({ bgConfig, layers }).issues.length);
+      } catch {}
+    }, 450);
+    return () => clearTimeout(timer);
   }, [bgConfig, layers]);
 
   const isZoomed = zoom > 1 || pan.x !== 0 || pan.y !== 0;
-  const handleResetZoom = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  };
 
   useEffect(() => {
     registerLibraryFonts();
     registerAllUserFonts();
+    const unsubAuth = subscribeAuth(setOnlineUser);
     loadWatermarkConfig().then(setWatermark);
     getAllDrafts().then(setDrafts);
     const unsubDrafts = subscribeDrafts(() => {
@@ -281,6 +289,7 @@ export default function App() {
       });
     });
     return () => {
+      unsubAuth();
       unsubDrafts();
       registerCanvasSampler(null);
     };
@@ -413,6 +422,10 @@ export default function App() {
   }, [autoSaveReady, autoSaveEnabled]);
 
   const handleTabChange = (nextTab) => {
+    if (nextTab === 4) {
+      setCommunityOpen(true);
+      return;
+    }
     setActiveTab(nextTab);
     if (nextTab === 1) {
       if (!selectedLayer || selectedLayer.type !== 'text') {
@@ -464,7 +477,7 @@ export default function App() {
         off.getContext('2d').drawImage(img, 0, 0, w, h);
         setLayerCropSrc({ id: selectedLayer.id, src: off.toDataURL('image/png'), wasShape: true });
       } catch {
-        alert('Unable to prepare shape for crop');
+        showToast('Unable to prepare shape for crop', 'error');
       }
     }
   };
@@ -555,7 +568,7 @@ export default function App() {
               await drawSingleLayerToCtx(ctx, l, cw, ch, scale);
             }
 
-            const mergedUrl = off.toDataURL('image/png');
+            const mergedUrl = dataUrlToBlobUrl(off.toDataURL('image/png'));
             let lastSelectedIdx = 0;
             layers.forEach((l, idx) => {
               if (idSet.has(l.id)) lastSelectedIdx = idx;
@@ -759,7 +772,7 @@ export default function App() {
       setSelectedId(txt ? txt.id : cloned[0]?.id || null);
       if (autoSaveEnabled) setHasAutoSavedWork(true);
     } catch (err) {
-      alert('Failed to load theme: ' + err.message);
+      showToast('Failed to load theme: ' + err.message, 'error');
     }
   };
 
@@ -780,7 +793,7 @@ export default function App() {
       setSelectedId(txt ? txt.id : cloned[0]?.id || null);
       if (autoSaveEnabled) setHasAutoSavedWork(true);
     } catch (err) {
-      alert(err.message);
+      showToast(err.message, 'error');
     }
   };
 
@@ -809,12 +822,15 @@ export default function App() {
 
   const runConfirmedSwitch = async (saveFirst = false) => {
     if (!confirmThemeSwitch) return;
-    if (saveFirst) {
-      const exported = await handleExportAdp();
-      if (!exported) return;
-    }
     const pending = confirmThemeSwitch;
     setConfirmThemeSwitch(null);
+    if (saveFirst) {
+      pendingAfterDraftRef.current = { kind: 'theme', data: pending };
+      const curDraft = drafts.find((d) => d.id === activeDraftId);
+      setDraftNameValue(curDraft ? curDraft.title : `Draft ${drafts.length + 1}`);
+      setDraftNameModal(true);
+      return;
+    }
     if (pending.type === 'defaultTheme') {
       await executeApplyTheme(pending.theme);
     } else if (pending.type === 'adpBuffer') {
@@ -850,6 +866,18 @@ export default function App() {
       });
       setActiveDraftId(saved.id);
       setDraftNameModal(false);
+      showToast('Saved as Draft', 'success');
+      const nextAction = pendingAfterDraftRef.current;
+      pendingAfterDraftRef.current = null;
+      if (nextAction?.kind === 'theme') {
+        if (nextAction.data.type === 'defaultTheme') {
+          await executeApplyTheme(nextAction.data.theme);
+        } else if (nextAction.data.type === 'adpBuffer') {
+          await executeImportAdp(nextAction.data.buffer);
+        }
+      } else if (nextAction?.kind === 'draft') {
+        executeOpenDraft(nextAction.data);
+      }
     } catch (err) {
       alert('Failed to save draft: ' + (err?.message || ''));
     } finally {
@@ -881,12 +909,15 @@ export default function App() {
 
   const runConfirmedDraftSwitch = async (saveFirst = false) => {
     if (!confirmDraftSwitch) return;
-    if (saveFirst) {
-      const exported = await handleExportAdp();
-      if (!exported) return;
-    }
     const target = confirmDraftSwitch;
     setConfirmDraftSwitch(null);
+    if (saveFirst) {
+      pendingAfterDraftRef.current = { kind: 'draft', data: target };
+      const curDraft = drafts.find((d) => d.id === activeDraftId);
+      setDraftNameValue(curDraft ? curDraft.title : `Draft ${drafts.length + 1}`);
+      setDraftNameModal(true);
+      return;
+    }
     executeOpenDraft(target);
   };
 
@@ -1011,7 +1042,7 @@ export default function App() {
         id: uid(),
         type: mediaType,
         label: mediaType === 'sticker' ? 'Sticker' : 'Photo Layer',
-        src: reader.result,
+        src: dataUrlToBlobUrl(reader.result),
         x: 50,
         y: 50,
         width: mediaType === 'sticker' ? 120 : 180,
@@ -1027,12 +1058,13 @@ export default function App() {
   };
 
   const handleFinishDrawing = ({ src, x, y, width }) => {
+    const blobSrc = dataUrlToBlobUrl(src);
     setGroupIds([]);
     const newLayer = {
       id: uid(),
       type: 'image',
       label: 'Drawing',
-      src,
+      src: blobSrc,
       x,
       y,
       width,
@@ -1076,7 +1108,7 @@ export default function App() {
         ...bgConfig,
         transparent: false,
         useImage: true,
-        imageSrc: reader.result,
+        imageSrc: dataUrlToBlobUrl(reader.result),
         imageOpacity: 1
       });
     };
@@ -1206,7 +1238,7 @@ export default function App() {
           const res = await restoreFullBackupZip(file);
           if (res?.watermark) setWatermark(res.watermark);
           if (Array.isArray(res?.customShapes)) setUserCustomShapes(res.customShapes);
-          alert('Backup restored successfully');
+          showToast('Backup restored successfully', 'success');
         } catch (err) {
           alert('Restore failed: ' + (err?.message || ''));
         } finally {
@@ -1224,6 +1256,108 @@ export default function App() {
       markInstallPopupDismissed();
     }
     setInstallPopupOpen(false);
+  };
+
+  const handleExportCurrentThemeBlob = async (title) => {
+    const thumbCanvas = await renderCanvasToElement({
+      canvasSize,
+      bgConfig,
+      layers,
+      liveWidth: canvasRef.current?.clientWidth || previewW,
+      maxThumbDim: 330
+    });
+    const thumbBlob = await new Promise((resolve) => thumbCanvas.toBlob(resolve, 'image/png'));
+    const adpBlob = await createAdpBlob({
+      title: title || 'Community Theme',
+      bgConfig,
+      layers,
+      canvasSize,
+      thumbnailBlob: thumbBlob
+    });
+    return { adpBlob, thumbBlob };
+  };
+
+  const handleImportCommunityAsset = async ({ category, item, file, blob }) => {
+    if (category === 'shape' && item?.customShape) {
+      handleSaveAndAddCustomShape({
+        customShape: item.customShape,
+        color: item.color || '#fda4af',
+        label: item.title || 'Community Shape'
+      });
+      setCommunityOpen(false);
+      showToast('Shape added to My Shapes & Canvas', 'success');
+      return;
+    }
+    if (category === 'font' && file) {
+      const savedFont = await saveUserFont(file);
+      if (selectedLayer && selectedLayer.type === 'text' && !selectedLayer.locked) {
+        updateLayer(selectedLayer.id, { font: savedFont.name });
+      }
+      showToast('Font saved to My Fonts', 'success');
+      return;
+    }
+    if (category === 'sticker' && file) {
+      const saved = await saveUserImageAsset('stickers', file);
+      handleAddStickerUrl(dataUrlToBlobUrl(saved.src), item.title || saved.name);
+      setCommunityOpen(false);
+      showToast('Sticker saved & added', 'success');
+      return;
+    }
+    if (category === 'background' && file) {
+      const saved = await saveUserImageAsset('backgrounds', file);
+      setBgConfig({
+        ...bgConfig,
+        id: saved.id,
+        transparent: false,
+        useImage: true,
+        imageSrc: dataUrlToBlobUrl(saved.imageSrc),
+        imageOpacity: 0.85
+      });
+      setCommunityOpen(false);
+      showToast('Background saved & applied', 'success');
+      return;
+    }
+    if (category === 'theme' && blob) {
+      const buffer = await blob.arrayBuffer();
+      setCommunityOpen(false);
+      if (autoSaveEnabled && hasAutoSavedWork) {
+        setConfirmThemeSwitch({ type: 'adpBuffer', buffer, name: item.title || 'Theme' });
+      } else {
+        await executeImportAdp(buffer);
+      }
+      showToast('Theme ready', 'success');
+    }
+  };
+
+  const handleUseCommunityQuote = (quoteText) => {
+    setGroupIds([]);
+    if (
+      selectedLayer &&
+      selectedLayer.type === 'text' &&
+      !selectedLayer.locked &&
+      (selectedLayer.text === 'Start a new design...' || selectedLayer.text === 'New text layer...')
+    ) {
+      updateLayer(selectedLayer.id, { text: quoteText });
+    } else {
+      const newLayer = {
+        id: uid(),
+        type: 'text',
+        text: quoteText,
+        font: getDefaultFont(),
+        fontSize: 22,
+        color: '#f8fafc',
+        x: 50,
+        y: 50,
+        width: null,
+        shadow: true,
+        z: layers.length + 10
+      };
+      setLayers((prev) => [...prev, newLayer]);
+      setSelectedId(newLayer.id);
+    }
+    setActiveTab(1);
+    setQuotesOpen(false);
+    showToast('Quote added to canvas', 'success');
   };
 
   const handleSaveWatermark = async (nextConfig) => {
@@ -1256,7 +1390,7 @@ export default function App() {
           setDrawMode(true);
         }}
         onAddGalleryPhoto={() => galleryInputRef.current?.click()}
-        onOpenQuotes={() => setActiveTab(0)}
+        onOpenQuotes={() => setQuotesOpen(true)}
         onOpenCoach={() => setCoachOpen(true)}
         coachIssueCount={coachIssueCount}
         onExportAdp={handleExportAdp}
@@ -1283,7 +1417,6 @@ export default function App() {
         zoomMode={zoomMode}
         onToggleZoomMode={() => setZoomMode((z) => !z)}
         isZoomed={isZoomed}
-        onResetZoom={handleResetZoom}
         gridOn={gridOn}
         setGridOn={setGridOn}
         magnetOn={magnetOn}
@@ -1401,8 +1534,8 @@ export default function App() {
             onCancel={() => setLayerEraserTarget(null)}
             onApply={(erasedUrl) => {
               updateLayer(layerEraserTarget.id, {
-                src: erasedUrl,
-                rawSrc: layerEraserTarget.rawSrc,
+                src: dataUrlToBlobUrl(erasedUrl),
+                rawSrc: dataUrlToBlobUrl(layerEraserTarget.rawSrc),
                 eraseColorEnabled: false
               });
               setLayerEraserTarget(null);
@@ -1433,7 +1566,7 @@ export default function App() {
           canvasSize={canvasSize}
           onCancel={() => setCropModalOpen(false)}
           onApply={(croppedSrc, nextSize) => {
-            setBgConfig({ ...bgConfig, useImage: true, transparent: false, imageSrc: croppedSrc });
+            setBgConfig({ ...bgConfig, useImage: true, transparent: false, imageSrc: dataUrlToBlobUrl(croppedSrc) });
             if (nextSize) setCanvasSize(nextSize);
             setCropModalOpen(false);
           }}
@@ -1448,8 +1581,8 @@ export default function App() {
             const target = layers.find((l) => l.id === layerCropSrc.id);
             if (target) {
               const patch = {
-                src: croppedSrc,
-                rawSrc: croppedSrc,
+                src: dataUrlToBlobUrl(croppedSrc),
+                rawSrc: dataUrlToBlobUrl(croppedSrc),
                 height: null,
                 eraseColorEnabled: false
               };
@@ -1467,7 +1600,7 @@ export default function App() {
       )}
 
       {draftNameModal && (
-        <div className="modal-backdrop" style={{ zIndex: 225 }} onClick={() => !savingDraft && setDraftNameModal(false)}>
+        <div className="modal-backdrop" style={{ zIndex: 225 }} onClick={() => { if (!savingDraft) { pendingAfterDraftRef.current = null; setDraftNameModal(false); } }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h4 style={{ marginBottom: 6 }}>Save Draft</h4>
             <input
@@ -1483,7 +1616,7 @@ export default function App() {
               placeholder="Draft name..."
             />
             <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
-              <button className="btn-secondary" disabled={savingDraft} onClick={() => setDraftNameModal(false)}>
+              <button className="btn-secondary" disabled={savingDraft} onClick={() => { pendingAfterDraftRef.current = null; setDraftNameModal(false); }}>
                 Cancel
               </button>
               {activeDraftId && (
@@ -1523,7 +1656,7 @@ export default function App() {
                 style={{ borderColor: '#38bdf8', color: '#38bdf8' }}
                 onClick={() => runConfirmedDraftSwitch(true)}
               >
-                Save .adp First
+                Save as Draft
               </button>
               <button
                 className="btn-primary"
@@ -1649,7 +1782,7 @@ export default function App() {
             <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
               <button className="btn-secondary" onClick={() => setConfirmThemeSwitch(null)}>Cancel</button>
               <button className="btn-secondary" style={{ borderColor: '#38bdf8', color: '#38bdf8' }} onClick={() => runConfirmedSwitch(true)}>
-                Save .adp First
+                Save as Draft
               </button>
               <button className="btn-primary" style={{ background: '#0284c7' }} onClick={() => runConfirmedSwitch(false)}>
                 Load Theme
@@ -1794,6 +1927,28 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {toast && (
+        <div className={`app-toast is-${toast.tone || 'info'}`}>
+          {toast.message}
+        </div>
+      )}
+
+      <CommunityModal
+        open={communityOpen}
+        onClose={() => setCommunityOpen(false)}
+        user={onlineUser}
+        userCustomShapes={userCustomShapes}
+        onExportCurrentThemeBlob={handleExportCurrentThemeBlob}
+        onImportCommunityAsset={handleImportCommunityAsset}
+      />
+
+      <QuotesModal
+        open={quotesOpen}
+        onClose={() => setQuotesOpen(false)}
+        user={onlineUser}
+        onUseQuote={handleUseCommunityQuote}
+      />
     </div>
   );
 }

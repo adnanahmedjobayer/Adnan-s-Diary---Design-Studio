@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { getLibraryBackgrounds } from '../../library/backgrounds/loadBackgrounds';
 import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../../utils/userLibrary';
+import { showToast } from '../../utils/mediaCache';
 import { DEFAULT_PATTERN, PATTERN_LIST, getPatternCssStyle } from '../../utils/patternMaker';
 import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../../utils/moodFilters';
 import StepperSlider from './StepperSlider';
@@ -81,7 +82,7 @@ export default function BackgroundPanel({
         imageOpacity: 0.85
       });
     } catch {
-      alert('Failed to load image');
+      showToast('Failed to load image', 'error');
     } finally {
       e.target.value = '';
     }
@@ -98,7 +99,7 @@ export default function BackgroundPanel({
     }
     if (id === 'crop') {
       if (!bgConfig.useImage || !bgConfig.imageSrc) {
-        alert('Set a background image first to crop');
+        showToast('Set a background image first to crop', 'error');
         return;
       }
       onOpenCropModal?.();

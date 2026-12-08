@@ -4,8 +4,8 @@ const DB_NAME = 'adnans_user_library_db';
 const DB_VERSION = 1;
 const STORES = ['fonts', 'backgrounds', 'stickers'];
 
-// মেমোরি ক্যাশ (যাতে .adp এক্সপোর্ট করার সময় ফন্টের বাইনারি সাথে সাথে পাওয়া যায়)
-const sessionFontCache = new Map();
+const sessionFontMeta = new Map();
+const sessionAdpBuffers = new Map();
 
 function openLibDB() {
   return new Promise((resolve, reject) => {
@@ -45,6 +45,21 @@ export async function getUserAssets(storeName) {
   }
 }
 
+async function getFontRecordById(id) {
+  if (!id) return null;
+  try {
+    const db = await openLibDB();
+    return await new Promise((resolve) => {
+      const tx = db.transaction('fonts', 'readonly');
+      const req = tx.objectStore('fonts').get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function deleteUserAsset(storeName, id, fontName = null) {
   try {
     const db = await openLibDB();
@@ -55,14 +70,12 @@ export async function deleteUserAsset(storeName, id, fontName = null) {
       tx.onerror = () => reject(tx.error);
     });
     if (storeName === 'fonts' && fontName) {
-      sessionFontCache.delete(fontName);
+      sessionFontMeta.delete(fontName);
+      sessionAdpBuffers.delete(fontName);
     }
-  } catch (err) {
-    console.warn('Delete failed:', err);
-  }
+  } catch {}
 }
 
-// ইউজারের আপলোড করা ব্যাকগ্রাউন্ড বা স্টিকার সেভ
 export async function saveUserImageAsset(storeName, file) {
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -91,7 +104,6 @@ export async function saveUserImageAsset(storeName, file) {
   return item;
 }
 
-// ইউজারের ফোনের ফন্ট (.ttf/.otf/.woff2) সেভ ও রেজিস্টার
 export async function saveUserFont(file) {
   const buffer = await file.arrayBuffer();
   const name = cleanName(file.name);
@@ -100,7 +112,6 @@ export async function saveUserFont(file) {
   const face = new FontFace(name, buffer.slice(0));
   await face.load();
   document.fonts.add(face);
-  sessionFontCache.set(name, { name, ext, buffer: buffer.slice(0) });
 
   const item = {
     id: `uf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -119,48 +130,48 @@ export async function saveUserFont(file) {
     tx.onerror = () => reject(tx.error);
   });
 
-  return item;
+  sessionFontMeta.set(name, { id: item.id, name, ext });
+  return { id: item.id, name, ext, isUser: true, createdAt: item.createdAt };
 }
 
-// অ্যাপ চালু হলেই ইউজারের সেভ করা সব ফন্ট লোড করা
 export async function registerAllUserFonts() {
   const list = await getUserAssets('fonts');
   for (const f of list) {
     try {
       if (!f.buffer) continue;
-      const face = new FontFace(f.name, f.buffer.slice(0));
+      const face = new FontFace(f.name, f.buffer);
       await face.load();
       document.fonts.add(face);
-      sessionFontCache.set(f.name, {
-        name: f.name,
-        ext: f.ext || 'ttf',
-        buffer: f.buffer.slice(0)
-      });
-    } catch (err) {
-      console.warn('User font load skipped:', f.name, err);
-    }
+      sessionFontMeta.set(f.name, { id: f.id, name: f.name, ext: f.ext || 'ttf' });
+    } catch {}
   }
 }
 
-// অন্যের শেয়ার করা .adp ফাইল থেকে আসা ফন্ট সেশনে রেজিস্টার করা
 export async function registerSessionAdpFont(name, ext, buffer) {
   const face = new FontFace(name, buffer.slice(0));
   await face.load();
   document.fonts.add(face);
-  sessionFontCache.set(name, { name, ext, buffer: buffer.slice(0) });
+  sessionAdpBuffers.set(name, { name, ext, buffer: buffer.slice(0) });
 }
 
-// .adp প্যাক করার সময় ফন্টের বাইনারি খুঁজে আনা (User ফন্ট বা Default ফন্ট)
 export async function getFontBinaryForAdp(fontName) {
   if (!fontName || fontName === 'sans-serif') return null;
 
-  if (sessionFontCache.has(fontName)) {
-    const meta = sessionFontCache.get(fontName);
+  if (sessionAdpBuffers.has(fontName)) {
+    const meta = sessionAdpBuffers.get(fontName);
     return {
       name: fontName,
       ext: meta.ext || 'ttf',
       buffer: meta.buffer
     };
+  }
+
+  if (sessionFontMeta.has(fontName)) {
+    const meta = sessionFontMeta.get(fontName);
+    const rec = await getFontRecordById(meta.id);
+    if (rec?.buffer) {
+      return { name: fontName, ext: rec.ext || 'ttf', buffer: rec.buffer };
+    }
   }
 
   const libFont = getLibraryFonts().find((f) => f.name === fontName);
@@ -170,11 +181,8 @@ export async function getFontBinaryForAdp(fontName) {
       const buffer = await res.arrayBuffer();
       const extMatch = libFont.url.match(/\.(ttf|otf|woff2|woff)(\?|$)/i);
       const ext = extMatch ? extMatch[1].toLowerCase() : 'ttf';
-      sessionFontCache.set(fontName, { name: fontName, ext, buffer: buffer.slice(0) });
       return { name: fontName, ext, buffer };
-    } catch (err) {
-      console.warn('Library font fetch failed:', fontName, err);
-    }
+    } catch {}
   }
 
   return null;

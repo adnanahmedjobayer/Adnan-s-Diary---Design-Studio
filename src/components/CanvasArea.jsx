@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCw, Check, X, Eraser, Minus, Plus, RotateCcw, ArrowDownRight, Move } from 'lucide-react';
 import { getTextNaturalMaxWidth, TextLayerContent } from '../utils/textRenderer';
 import { getPatternCssStyle } from '../utils/patternMaker';
@@ -330,7 +330,7 @@ export const renderShapeSVG = (
   }
 };
 
-export function ObjectLayerContent({ layer }) {
+export const ObjectLayerContent = memo(function ObjectLayerContent({ layer }) {
   const isMedia = layer.type === 'image' || layer.type === 'sticker';
   const layerMood = isMedia
     ? resolveMoodFilter(layer.moodFilter)
@@ -359,13 +359,22 @@ export function ObjectLayerContent({ layer }) {
     filters.push(`blur(${layer.blur}px)`);
   }
 
-  const transform3d = [
-    'perspective(420px)',
-    `rotateX(${layer.rotateX ?? 0}deg)`,
-    `rotateY(${layer.rotateY ?? 0}deg)`,
-    `skew(${layer.skewX ?? 0}deg, ${layer.skewY ?? 0}deg)`,
-    `scale(${layer.flipH ? -1 : 1}, ${layer.flipV ? -1 : 1})`
-  ].join(' ');
+  const has3dObj =
+    (layer.rotateX ?? 0) !== 0 ||
+    (layer.rotateY ?? 0) !== 0 ||
+    (layer.skewX ?? 0) !== 0 ||
+    (layer.skewY ?? 0) !== 0 ||
+    Boolean(layer.flipH) ||
+    Boolean(layer.flipV);
+  const transform3d = has3dObj
+    ? [
+        'perspective(420px)',
+        `rotateX(${layer.rotateX ?? 0}deg)`,
+        `rotateY(${layer.rotateY ?? 0}deg)`,
+        `skew(${layer.skewX ?? 0}deg, ${layer.skewY ?? 0}deg)`,
+        `scale(${layer.flipH ? -1 : 1}, ${layer.flipV ? -1 : 1})`
+      ].join(' ')
+    : undefined;
 
   const depthShadows = layer.text3dEnabled
     ? Array.from({ length: layer.depth3d ?? 5 }, (_, i) => (
@@ -514,7 +523,7 @@ export function ObjectLayerContent({ layer }) {
       )}
     </div>
   );
-}
+});
 
 const BRUSH_COLORS = ['#f8fafc', '#fda4af', '#f43f5e', '#fde047', '#38bdf8', '#86efac', '#0f172a'];
 const EMPTY_GUIDES = { vLines: [], hLines: [], spacing: [] };
@@ -550,6 +559,8 @@ export default function CanvasArea({
 }) {
   const workspaceRef = useRef(null);
   const dragInfo = useRef(null);
+  const pendingMoveRef = useRef(null);
+  const rafIdRef = useRef(null);
   const lastSnapKeyRef = useRef('');
   const [guides, setGuides] = useState(EMPTY_GUIDES);
   const [hud, setHud] = useState(null);
@@ -608,19 +619,24 @@ export default function CanvasArea({
   const drawW = boxW * 2;
   const drawH = boxH * 2;
 
-  const patternStyle = !bgConfig.transparent ? getPatternCssStyle(bgConfig.pattern) : null;
-  const bgMood = !bgConfig.transparent
-    ? resolveMoodFilter(bgConfig.moodFilter)
-    : { filterParts: [], tintCss: null, blendMode: 'normal' };
-  const bgFilterParts = [...bgMood.filterParts];
-  if (bgConfig.brightness !== undefined && bgConfig.brightness !== 100) {
-    bgFilterParts.push(`brightness(${bgConfig.brightness}%)`);
-  }
-  if (bgConfig.contrast !== undefined && bgConfig.contrast !== 100) {
-    bgFilterParts.push(`contrast(${bgConfig.contrast}%)`);
-  }
-  const showChecker =
-    bgConfig.transparent || (!bgConfig.useImage && hasBgTransparency(bgConfig.gradient));
+  const patternStyle = useMemo(
+    () => (!bgConfig.transparent ? getPatternCssStyle(bgConfig.pattern) : null),
+    [bgConfig.transparent, bgConfig.pattern]
+  );
+  const bgMood = useMemo(
+    () => (!bgConfig.transparent ? resolveMoodFilter(bgConfig.moodFilter) : { filterParts: [], tintCss: null, blendMode: 'normal' }),
+    [bgConfig.transparent, bgConfig.moodFilter]
+  );
+  const bgFilterParts = useMemo(() => {
+    const parts = [...bgMood.filterParts];
+    if (bgConfig.brightness !== undefined && bgConfig.brightness !== 100) parts.push(`brightness(${bgConfig.brightness}%)`);
+    if (bgConfig.contrast !== undefined && bgConfig.contrast !== 100) parts.push(`contrast(${bgConfig.contrast}%)`);
+    return parts;
+  }, [bgMood, bgConfig.brightness, bgConfig.contrast]);
+  const showChecker = useMemo(
+    () => bgConfig.transparent || (!bgConfig.useImage && hasBgTransparency(bgConfig.gradient)),
+    [bgConfig.transparent, bgConfig.useImage, bgConfig.gradient]
+  );
 
   const clampPan = (nx, ny, z = zoom) => {
     if (z <= 1.01) return { x: 0, y: 0 };
@@ -877,11 +893,15 @@ export default function CanvasArea({
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
-  const handlePointerMove = (e) => {
+  useEffect(() => () => {
+    if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
+  }, []);
+
+  const processDragMove = (clientX, clientY) => {
     const d = dragInfo.current;
     if (!d || zoomMode) return;
-    const dx = e.clientX - d.startX;
-    const dy = e.clientY - d.startY;
+    const dx = clientX - d.startX;
+    const dy = clientY - d.startY;
 
     if (d.mode === 'group-move') {
       let dxPct = (dx / d.rect.width) * 100;
@@ -1027,7 +1047,7 @@ export default function CanvasArea({
       if (!layer) return;
       const cx = d.rect.left + (layer.x / 100) * d.rect.width;
       const cy = d.rect.top + (layer.y / 100) * d.rect.height;
-      let rawAngle = Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI) - 90;
+      let rawAngle = Math.atan2(clientY - cy, clientX - cx) * (180 / Math.PI) - 90;
       rawAngle = ((rawAngle + 180) % 360 + 360) % 360 - 180;
 
       const rotRes = computeRotateSnap(rawAngle, magnetOn);
@@ -1042,7 +1062,26 @@ export default function CanvasArea({
     }
   };
 
+  const handlePointerMove = (e) => {
+    if (!dragInfo.current || zoomMode) return;
+    pendingMoveRef.current = { clientX: e.clientX, clientY: e.clientY };
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      const pt = pendingMoveRef.current;
+      if (pt) processDragMove(pt.clientX, pt.clientY);
+    });
+  };
+
   const handlePointerUp = () => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (pendingMoveRef.current && dragInfo.current) {
+      processDragMove(pendingMoveRef.current.clientX, pendingMoveRef.current.clientY);
+    }
+    pendingMoveRef.current = null;
     dragInfo.current = null;
     lastSnapKeyRef.current = '';
     setGuides(EMPTY_GUIDES);
@@ -1327,16 +1366,16 @@ export default function CanvasArea({
                 style={{
                   width: 20,
                   height: 20,
-                  borderRadius: '50%',
+                  borderRadius: "50%",
                   background: c,
-                  border: drawColor === c ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.25)',
-                  cursor: 'pointer'
+                  border: drawColor === c ? "2px solid #38bdf8" : "1px solid rgba(255,255,255,0.25)",
+                  cursor: "pointer"
                 }}
               />
             ))}
-            <input type="range" min="2" max="20" value={drawSize} onChange={(e) => setDrawSize(Number(e.target.value))} style={{ width: 62, accentColor: '#38bdf8' }} />
           </div>
           <div className="draw-actions">
+            <input type="range" min="2" max="20" value={drawSize} onChange={(e) => setDrawSize(Number(e.target.value))} style={{ flex: 1, minWidth: 0, accentColor: "#38bdf8" }} />
             <button className="draw-btn" onClick={handleClearDraw} title="Clear"><Eraser size={14} /></button>
             <button className="draw-btn cancel" onClick={onCancelDrawing} title="Cancel"><X size={14} /></button>
             <button className="draw-btn done" onClick={handleSaveDraw} title="Save"><Check size={14} /> Save</button>
