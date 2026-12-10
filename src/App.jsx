@@ -52,7 +52,7 @@ import {
   saveWatermarkConfig
 } from './utils/watermark';
 
-import ShapeBuilderModal from './components/panels/ShapeBuilderModal';
+import ShapeBuilderModal from './shapes/ShapeStudioModal';
 import WatermarkModal from './components/panels/WatermarkModal';
 const DesignCoachModal = lazy(() => import('./components/DesignCoachModal'));
 import ImageEraserModal from './components/panels/ImageEraserModal';
@@ -133,6 +133,21 @@ const snapsEqual = (a, b) => {
     }
   }
   return true;
+};
+
+const hydrateProjectForLiveState = (bg, lys = []) => {
+  const nextBg = { ...(bg || INITIAL_BG) };
+  if (nextBg.imageSrc) nextBg.imageSrc = dataUrlToBlobUrl(nextBg.imageSrc);
+  const nextLayers = (lys || []).map((l) => {
+    const copy = l.customShape ? { ...l, customShape: { ...l.customShape } } : { ...l };
+    const origSrc = copy.src;
+    if (copy.src) copy.src = dataUrlToBlobUrl(copy.src);
+    if (copy.rawSrc) copy.rawSrc = copy.rawSrc === origSrc ? copy.src : dataUrlToBlobUrl(copy.rawSrc);
+    if (copy.textureSrc) copy.textureSrc = dataUrlToBlobUrl(copy.textureSrc);
+    if (copy.maskImageSrc) copy.maskImageSrc = dataUrlToBlobUrl(copy.maskImageSrc);
+    return copy;
+  });
+  return { bg: nextBg, layers: nextLayers };
 };
 
 const INITIAL_BG = {
@@ -632,11 +647,25 @@ export default function App() {
     });
   };
 
+  const resetProjectHistoryAndZoom = (nextBg, nextLayers, nextSize) => {
+    clearTimeout(historyTimerRef.current);
+    skipHistoryRef.current = true;
+    committedRef.current = cloneSnap(nextBg, nextLayers, nextSize);
+    setHistory([]);
+    setFuture([]);
+    setHasPendingHistory(false);
+    setZoomMode(false);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
   const handleAcceptRecovery = () => {
     if (!recoveryData) return;
     clearTimeout(historyTimerRef.current);
     skipHistoryRef.current = true;
-    const snap = cloneSnap(recoveryData.bgConfig, recoveryData.layers, recoveryData.canvasSize);
+    const hydrated = hydrateProjectForLiveState(recoveryData.bgConfig, recoveryData.layers);
+    const nextSize = { ...(recoveryData.canvasSize || DEFAULT_CANVAS_SIZE) };
+    const snap = cloneSnap(hydrated.bg, hydrated.layers, nextSize);
     committedRef.current = snap;
     setBgConfig(snap.bgConfig);
     setLayers(snap.layers);
@@ -760,13 +789,17 @@ export default function App() {
       const loaded = await loadDefaultAdpTheme(theme.adpUrl);
       setGroupIds([]);
       setActiveDraftId(null);
-      setBgConfig({ ...loaded.bg });
-      if (loaded.canvasSize) setCanvasSize(loaded.canvasSize);
-      const cloned = loaded.layers.map((l) => ({
+      const nextSize = loaded.canvasSize || DEFAULT_CANVAS_SIZE;
+      const rawCloned = loaded.layers.map((l) => ({
         ...l,
         ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
         id: uid()
       }));
+      const hydrated = hydrateProjectForLiveState(loaded.bg, rawCloned);
+      const cloned = hydrated.layers;
+      resetProjectHistoryAndZoom(hydrated.bg, cloned, nextSize);
+      setBgConfig(hydrated.bg);
+      setCanvasSize(nextSize);
       setLayers(cloned);
       const txt = cloned.find((l) => l.type === 'text');
       setSelectedId(txt ? txt.id : cloned[0]?.id || null);
@@ -781,13 +814,17 @@ export default function App() {
       const loaded = await parseAdpFile(buffer);
       setGroupIds([]);
       setActiveDraftId(null);
-      setBgConfig({ ...loaded.bg });
-      if (loaded.canvasSize) setCanvasSize(loaded.canvasSize);
-      const cloned = loaded.layers.map((l) => ({
+      const nextSize = loaded.canvasSize || DEFAULT_CANVAS_SIZE;
+      const rawCloned = loaded.layers.map((l) => ({
         ...l,
         ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
         id: uid()
       }));
+      const hydrated = hydrateProjectForLiveState(loaded.bg, rawCloned);
+      const cloned = hydrated.layers;
+      resetProjectHistoryAndZoom(hydrated.bg, cloned, nextSize);
+      setBgConfig(hydrated.bg);
+      setCanvasSize(nextSize);
       setLayers(cloned);
       const txt = cloned.find((l) => l.type === 'text');
       setSelectedId(txt ? txt.id : cloned[0]?.id || null);
@@ -888,13 +925,17 @@ export default function App() {
   const executeOpenDraft = (draft) => {
     if (!draft) return;
     setGroupIds([]);
-    setBgConfig({ ...(draft.bgConfig || INITIAL_BG) });
-    setCanvasSize({ ...(draft.canvasSize || DEFAULT_CANVAS_SIZE) });
-    const cloned = (draft.layers || []).map((l) => ({
+    const nextSize = { ...(draft.canvasSize || DEFAULT_CANVAS_SIZE) };
+    const rawCloned = (draft.layers || []).map((l) => ({
       ...l,
       ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
       id: l.id || uid()
     }));
+    const hydrated = hydrateProjectForLiveState(draft.bgConfig || INITIAL_BG, rawCloned);
+    const cloned = hydrated.layers;
+    resetProjectHistoryAndZoom(hydrated.bg, cloned, nextSize);
+    setBgConfig(hydrated.bg);
+    setCanvasSize(nextSize);
     setLayers(cloned);
     const txt = cloned.find((l) => l.type === 'text');
     setSelectedId(txt ? txt.id : cloned[0]?.id || null);
@@ -1153,6 +1194,7 @@ export default function App() {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       setExportModal(false);
+      showToast('Image saved to device', 'success');
     } catch (err) {
       alert('Failed to save image: ' + (err?.message || ''));
     } finally {
@@ -1198,6 +1240,7 @@ export default function App() {
       adpLink.href = adpUrl;
       adpLink.click();
       setTimeout(() => URL.revokeObjectURL(adpUrl), 1000);
+      showToast('Theme (.adp) saved', 'success');
       resolve(true);
     } catch (err) {
       alert('Export failed: ' + (err?.message || ''));
@@ -1216,6 +1259,7 @@ export default function App() {
       link.href = url;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast('Backup archive saved', 'success');
     } catch (err) {
       alert('Backup failed: ' + (err?.message || ''));
     } finally {
@@ -1499,6 +1543,7 @@ export default function App() {
 
       {shapeBuilderOpen && (
         <ShapeBuilderModal
+            userCustomShapes={userCustomShapes}
             onClose={() => setShapeBuilderOpen(false)}
             onAddToCanvas={handleAddCustomShape}
             onSaveAndAdd={handleSaveAndAddCustomShape}

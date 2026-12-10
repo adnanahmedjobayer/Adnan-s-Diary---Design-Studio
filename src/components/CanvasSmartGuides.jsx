@@ -104,7 +104,7 @@ export function CanvasSmartHud({ hud, magnetOn }) {
           <>
             <span>X: {hud.x}% • Y: {hud.y}%</span>
             {hud.matched && !magnetOn && (
-              <span className="smart-hud-tag">গাইড (ম্যাগনেট অফ)</span>
+              <span className="smart-hud-tag">Guide (Snap Off)</span>
             )}
           </>
         )}
@@ -112,7 +112,7 @@ export function CanvasSmartHud({ hud, magnetOn }) {
         {hud.type === 'size' && <span>{hud.text}</span>}
         {hud.type === 'rotate' && (
           <span>
-            {hud.angle}° {hud.nearKey !== null ? '• স্ট্রেইট' : ''}
+            {hud.angle}deg {hud.nearKey !== null ? '• Straight' : ''}
           </span>
         )}
       </div>

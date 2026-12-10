@@ -76,6 +76,9 @@ export async function saveAutoProject(
         if (copy.textureSrc) {
           copy.textureSrc = await blobUrlToDataUrl(copy.textureSrc);
         }
+        if (copy.maskImageSrc) {
+          copy.maskImageSrc = await blobUrlToDataUrl(copy.maskImageSrc);
+        }
         return copy;
       })
     );

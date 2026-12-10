@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
-  applyOwnerDatasetFromDrive,
+  applyOwnerDatasetFromRemote,
   deleteOwnerSampleAt,
   exportTrainingDatasetJson,
   getCriticStats,
@@ -11,14 +11,10 @@ import {
   resetNeuralTraining,
   trainNeuralWithCurrentDesign,
   undoLastNeuralSample
-} from './neuralEngine.js';
-import {
-  getSavedDriveUrl,
-  loadOwnerDbFromDrive,
-  saveDriveUrl,
-  saveOwnerDbToDrive
-} from './driveSync.js';
-import { analyzeCanvasVision } from './visionAnalyzer.js';
+} from './neuralEngine';
+import { loadOwnerDbFromFirebase, saveOwnerDbToFirebase } from './firebaseAiSync';
+import { analyzeCanvasVision } from './visionAnalyzer';
+import { isFirebaseReady } from '../online/firebaseConfig';
 
 const OWNER_UNLOCK_KEY = 'adnans_owner_trainer_v1';
 const OWNER_PIN = '2580';
@@ -94,7 +90,6 @@ export default function OwnerTrainerPanel({
   const [status, setStatus] = useState('');
   const [count, setCount] = useState(() => loadCustomSamples().length);
   const [criticInfo, setCriticInfo] = useState(() => getCriticStats());
-  const [driveUrl, setDriveUrl] = useState(() => getSavedDriveUrl());
   const [showEditList, setShowEditList] = useState(false);
   const [sampleItems, setSampleItems] = useState([]);
   const fileInputRef = useRef(null);
@@ -115,7 +110,7 @@ export default function OwnerTrainerPanel({
         }}
       >
         <div style={{ fontSize: 12, color: '#cbd5e1', marginBottom: 6 }}>
-          Owner PIN দিন:
+          Enter Owner PIN:
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           <input
@@ -140,7 +135,7 @@ export default function OwnerTrainerPanel({
             type="button"
             onClick={() => {
               const ok = gate.submitPin(pin);
-              if (!ok) setPinErr('পিন সঠিক নয়');
+              if (!ok) setPinErr('Invalid PIN');
               else setPin('');
             }}
             style={{
@@ -154,7 +149,7 @@ export default function OwnerTrainerPanel({
               cursor: 'pointer'
             }}
           >
-            আনলক
+            Unlock
           </button>
           <button
             type="button"
@@ -169,7 +164,7 @@ export default function OwnerTrainerPanel({
               cursor: 'pointer'
             }}
           >
-            বাতিল
+            Cancel
           </button>
         </div>
         {pinErr ? (
@@ -189,15 +184,15 @@ export default function OwnerTrainerPanel({
 
   const handleTrain = async () => {
     setBusy(true);
-    setStatus('লাইভ ক্যানভাস ও টেক্সট বিশ্লেষণ করে মডেল শিখছে...');
+    setStatus('Analyzing canvas & training...');
     try {
       const liveBg = bgConfig || nnContext?.bgConfig;
       const liveVision = liveBg
-        ? await analyzeCanvasVision(liveBg, canvasSize || { width: 1080, height: 1080 })
+        ? await analyzeCanvasVision(liveBg, canvasSize || { width: 1080, height: 1080 }, layers)
         : nnContext?.vision;
 
       if (!liveVision) {
-        setStatus('ক্যানভাস স্ক্যান করা যায়নি');
+        setStatus('Canvas analysis failed');
         setBusy(false);
         return;
       }
@@ -208,10 +203,10 @@ export default function OwnerTrainerPanel({
         bgConfig: liveBg
       });
       refreshSummaries();
-      setStatus(`শেখা সম্পন্ন! মোট: ${res.totalTrained}টি (loss: ${res.loss})`);
+      setStatus(`Trained! Total: ${res.totalTrained} (loss: ${res.loss})`);
       if (onTrained) onTrained(res);
     } catch (e) {
-      setStatus(e?.message || 'ট্রেইন করা যায়নি');
+      setStatus(e?.message || 'Training failed');
     } finally {
       setBusy(false);
     }
@@ -223,42 +218,42 @@ export default function OwnerTrainerPanel({
     try {
       const res = await undoLastNeuralSample();
       refreshSummaries();
-      setStatus(`শেষ ডিজাইনটি বাদ দেওয়া হয়েছে (মোট: ${res.totalTrained}টি)`);
+      setStatus(`Removed last sample (Total: ${res.totalTrained})`);
       if (onTrained) onTrained(res);
     } catch {
-      setStatus('Undo করা যায়নি');
+      setStatus('Undo failed');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDriveLoad = async () => {
+  const handleFirebaseLoad = async () => {
     setBusy(true);
-    setStatus('Google Drive থেকে Owner ডাটাবেইজ লোড হচ্ছে...');
+    setStatus('Loading AI database from Firebase...');
     try {
-      const remoteData = await loadOwnerDbFromDrive(driveUrl, OWNER_PIN);
-      const res = await applyOwnerDatasetFromDrive(remoteData);
+      const remoteData = await loadOwnerDbFromFirebase();
+      const res = await applyOwnerDatasetFromRemote(remoteData);
       setCount(res.totalTrained);
       setCriticInfo(res.criticStats || getCriticStats());
       if (showEditList) setSampleItems(listOwnerSamplesSummary());
-      setStatus(`Drive থেকে ${res.totalTrained}টি স্যাম্পল লোড ও ট্রেইন হয়েছে!`);
+      setStatus(`Loaded ${res.totalTrained} samples from Firebase!`);
       if (onTrained) onTrained(res);
     } catch (e) {
-      setStatus(e?.message || 'Drive থেকে লোড ব্যর্থ হয়েছে');
+      setStatus(e?.message || 'Firebase load failed');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDriveUpdate = async () => {
+  const handleFirebaseSave = async () => {
     setBusy(true);
-    setStatus('Google Drive-এ আপডেট হচ্ছে...');
+    setStatus('Updating AI database on Firebase...');
     try {
       const payload = getOwnerDatasetPayload();
-      const res = await saveOwnerDbToDrive(driveUrl, OWNER_PIN, payload);
-      setStatus(`Drive আপডেট সম্পন্ন! (${res.count}টি স্যাম্পল)`);
+      const res = await saveOwnerDbToFirebase(payload);
+      setStatus(`Firebase updated! (${res.count} samples)`);
     } catch (e) {
-      setStatus(e?.message || 'Drive আপডেট ব্যর্থ হয়েছে');
+      setStatus(e?.message || 'Firebase update failed (Sign in via Community if needed)');
     } finally {
       setBusy(false);
     }
@@ -279,10 +274,10 @@ export default function OwnerTrainerPanel({
       setCount(res.totalTrained);
       setCriticInfo(res.criticStats || getCriticStats());
       setSampleItems(listOwnerSamplesSummary());
-      setStatus(`স্যাম্পল #${idx + 1} বাদ দেওয়া হয়েছে (Drive-এ রাখতে "Drive আপডেট" চাপুন)`);
+      setStatus(`Sample #${idx + 1} deleted`);
       if (onTrained) onTrained(res);
     } catch {
-      setStatus('স্যাম্পল বাদ দেওয়া যায়নি');
+      setStatus('Delete failed');
     } finally {
       setBusy(false);
     }
@@ -290,7 +285,7 @@ export default function OwnerTrainerPanel({
 
   const handleExportDataset = () => {
     const n = exportTrainingDatasetJson();
-    setStatus(`${n}টি স্যাম্পল + Critic ডাটা JSON ডাউনলোড হয়েছে`);
+    setStatus(`Exported ${n} samples to JSON`);
   };
 
   const handleImportDataset = async (e) => {
@@ -301,10 +296,10 @@ export default function OwnerTrainerPanel({
       const text = await file.text();
       const res = await importTrainingDatasetJson(text);
       refreshSummaries();
-      setStatus(`${res.totalTrained}টি স্যাম্পল লোড ও ট্রেইন হয়েছে`);
+      setStatus(`Loaded & trained ${res.totalTrained} samples`);
       if (onTrained) onTrained(res);
     } catch (err) {
-      setStatus(err?.message || 'ফাইল লোড করা যায়নি');
+      setStatus(err?.message || 'Import failed');
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -318,14 +313,16 @@ export default function OwnerTrainerPanel({
       setCount(0);
       setCriticInfo({ total: 0, likes: 0, dislikes: 0 });
       setSampleItems([]);
-      setStatus('Actor ও Critic মডেল রিসেট হয়েছে');
+      setStatus('Actor & Critic models reset');
       if (onTrained) onTrained({ reset: true });
     } catch {
-      setStatus('রিসেট করা যায়নি');
+      setStatus('Reset failed');
     } finally {
       setBusy(false);
     }
   };
+
+  const fbReady = isFirebaseReady();
 
   return (
     <div
@@ -346,7 +343,7 @@ export default function OwnerTrainerPanel({
         }}
       >
         <span style={{ fontSize: 12, fontWeight: 700, color: '#a5b4fc' }}>
-          Owner AI v12 (ট্রেইনড: {count}টি • 👍{criticInfo.likes}/👎{criticInfo.dislikes})
+          Owner AI v13 (Trained: {count} • +{criticInfo.likes}/-{criticInfo.dislikes})
         </span>
         <button
           type="button"
@@ -359,7 +356,7 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          লুকান
+          Hide
         </button>
       </div>
 
@@ -381,7 +378,7 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          🤖 AI রিভিউ লুপ চালু (AI বানাবে, আপনি 👍/👎 রিভিউ করবেন)
+          Start AI Review Loop
         </button>
       )}
 
@@ -403,7 +400,7 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          + এই ডিজাইন থেকে শেখো
+          + Train Current Design
         </button>
 
         <button
@@ -420,7 +417,7 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          শেষটি বাদ
+          Undo Last
         </button>
 
         <button
@@ -437,7 +434,7 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          Save Data
+          Save JSON
         </button>
 
         <button
@@ -454,7 +451,7 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          Load Data
+          Load JSON
         </button>
 
         <button
@@ -471,11 +468,10 @@ export default function OwnerTrainerPanel({
             cursor: 'pointer'
           }}
         >
-          রিসেট
+          Reset
         </button>
       </div>
 
-      {/* Google Drive Sync & Edit */}
       <div
         style={{
           marginTop: 10,
@@ -483,34 +479,14 @@ export default function OwnerTrainerPanel({
           borderTop: '1px solid rgba(148, 163, 184, 0.2)'
         }}
       >
-        <div style={{ fontSize: 11, color: '#93c5fd', fontWeight: 600, marginBottom: 5 }}>
-          ☁️ Google Drive ডাটাবেইজ (Load / Update / Edit)
+        <div style={{ fontSize: 11, color: '#93c5fd', fontWeight: 600, marginBottom: 6 }}>
+          Firebase AI Database
         </div>
-        <input
-          type="url"
-          value={driveUrl}
-          onChange={(e) => {
-            setDriveUrl(e.target.value);
-            saveDriveUrl(e.target.value);
-          }}
-          placeholder="Google Apps Script Web App URL দিন..."
-          style={{
-            width: '100%',
-            boxSizing: 'border-box',
-            padding: '6px 8px',
-            marginBottom: 6,
-            borderRadius: 7,
-            border: '1px solid #334155',
-            background: '#0f172a',
-            color: '#e2e8f0',
-            fontSize: 11
-          }}
-        />
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             type="button"
-            disabled={busy || !driveUrl}
-            onClick={handleDriveLoad}
+            disabled={busy || !fbReady}
+            onClick={handleFirebaseLoad}
             style={{
               flex: 1,
               padding: '6px 8px',
@@ -520,15 +496,16 @@ export default function OwnerTrainerPanel({
               color: '#bae6fd',
               fontSize: 11,
               fontWeight: 600,
-              cursor: 'pointer'
+              cursor: 'pointer',
+              opacity: fbReady ? 1 : 0.45
             }}
           >
-            Drive লোড
+            Load DB
           </button>
           <button
             type="button"
-            disabled={busy || !driveUrl}
-            onClick={handleDriveUpdate}
+            disabled={busy || !fbReady}
+            onClick={handleFirebaseSave}
             style={{
               flex: 1,
               padding: '6px 8px',
@@ -538,10 +515,11 @@ export default function OwnerTrainerPanel({
               color: '#fff',
               fontSize: 11,
               fontWeight: 600,
-              cursor: 'pointer'
+              cursor: 'pointer',
+              opacity: fbReady ? 1 : 0.45
             }}
           >
-            Drive আপডেট
+            Update DB
           </button>
           <button
             type="button"
@@ -557,7 +535,7 @@ export default function OwnerTrainerPanel({
               cursor: 'pointer'
             }}
           >
-            {showEditList ? 'বন্ধ' : 'ডাটা এডিট'}
+            {showEditList ? 'Close' : 'Edit'}
           </button>
         </div>
 
@@ -575,7 +553,7 @@ export default function OwnerTrainerPanel({
           >
             {sampleItems.length === 0 ? (
               <div style={{ fontSize: 10, color: '#94a3b8', textAlign: 'center' }}>
-                কোনো স্যাম্পল নেই
+                No samples saved
               </div>
             ) : (
               sampleItems.map((item) => (
@@ -604,7 +582,7 @@ export default function OwnerTrainerPanel({
                       cursor: 'pointer'
                     }}
                   >
-                    বাদ দিন
+                    Delete
                   </button>
                 </div>
               ))

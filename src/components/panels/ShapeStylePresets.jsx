@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Check, Plus, X } from 'lucide-react';
 
 const STORAGE_KEY = 'adnans_user_shape_styles_v1';
 
@@ -8,6 +8,8 @@ const RESET_SHAPE_BASE = {
   strokeEnabled: false,
   strokeColor: '#ffffff',
   strokeWidth: 2,
+  strokeDash: false,
+  shapeFillOff: false,
   shadow: false,
   shadowColor: 'rgba(0,0,0,0.8)',
   shadowBlur: 8,
@@ -36,12 +38,12 @@ const STYLE_KEYS = ['color', ...Object.keys(RESET_SHAPE_BASE)];
 const SHAPE_PRESETS = [
   {
     id: 'sh-clean',
-    label: 'ক্লিন',
+    label: 'Clean',
     style: { color: '#e2e8f0', opacity: 0.9 }
   },
   {
     id: 'sh-gold-3d',
-    label: 'গোল্ড 3D',
+    label: 'Gold 3D',
     style: {
       color: '#fde047',
       text3dEnabled: true,
@@ -55,7 +57,7 @@ const SHAPE_PRESETS = [
   },
   {
     id: 'sh-neon',
-    label: 'নিয়ন গ্লো',
+    label: 'Neon Glow',
     style: {
       color: '#38bdf8',
       strokeEnabled: true,
@@ -69,7 +71,7 @@ const SHAPE_PRESETS = [
   },
   {
     id: 'sh-rose',
-    label: 'রোজ সফট',
+    label: 'Soft Rose',
     style: {
       color: '#fda4af',
       shadow: true,
@@ -80,7 +82,7 @@ const SHAPE_PRESETS = [
   },
   {
     id: 'sh-emboss',
-    label: 'এমবোস',
+    label: 'Emboss',
     style: {
       color: '#cbd5e1',
       embossEnabled: true,
@@ -92,7 +94,7 @@ const SHAPE_PRESETS = [
   },
   {
     id: 'sh-glass',
-    label: 'গ্লাস শেডো',
+    label: 'Glass',
     style: {
       color: '#ffffff',
       opacity: 0.45,
@@ -106,7 +108,7 @@ const SHAPE_PRESETS = [
   },
   {
     id: 'sh-mirror',
-    label: 'রিফ্লেকশন',
+    label: 'Mirror',
     style: {
       color: '#a5f3fc',
       reflectionEnabled: true,
@@ -131,12 +133,16 @@ function loadSavedShapeStyles() {
 export default function ShapeStylePresets({ layer, updateLayer, onRequestDelete }) {
   const [tab, setTab] = useState('default');
   const [userStyles, setUserStyles] = useState(() => loadSavedShapeStyles());
+  const [savingOpen, setSavingOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
 
   const applyPreset = (styleObj) => {
     const patch = { ...RESET_SHAPE_BASE, ...styleObj };
     if (layer.type !== 'shape') {
       delete patch.color;
       patch.text3dEnabled = false;
+      patch.strokeDash = false;
+      patch.shapeFillOff = false;
       if (styleObj.opacity === undefined || styleObj.opacity === 0.9) {
         patch.opacity = 1;
       }
@@ -144,18 +150,19 @@ export default function ShapeStylePresets({ layer, updateLayer, onRequestDelete 
     updateLayer(layer.id, patch);
   };
 
-  const handleSave = () => {
-    const rawName = window.prompt('শেপ স্টাইলের নাম লিখুন:', `শেপ স্টাইল ${userStyles.length + 1}`);
-    if (!rawName) return;
+  const handleConfirmSave = () => {
+    const clean = draftName.trim() || `Style ${userStyles.length + 1}`;
     const picked = {};
     STYLE_KEYS.forEach((k) => {
       if (layer[k] !== undefined) picked[k] = layer[k];
     });
-    const next = [{ id: `uss-${Date.now()}`, label: rawName.trim().slice(0, 14), style: picked }, ...userStyles];
+    const next = [{ id: `uss-${Date.now()}`, label: clean.slice(0, 14), style: picked }, ...userStyles];
     setUserStyles(next);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {}
+    setSavingOpen(false);
+    setDraftName('');
     setTab('user');
   };
 
@@ -168,7 +175,7 @@ export default function ShapeStylePresets({ layer, updateLayer, onRequestDelete 
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {}
     };
-    if (onRequestDelete) onRequestDelete(`"${item.label}" স্টাইলটি কি ডিলিট করতে চান?`, run);
+    if (onRequestDelete) onRequestDelete(`Delete "${item.label}" style?`, run);
     else run();
   };
 
@@ -179,17 +186,56 @@ export default function ShapeStylePresets({ layer, updateLayer, onRequestDelete 
       <div className="px-mini-grid" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
         <div style={{ display: 'flex', gap: 5 }}>
           <button className={`px-toggle-pill ${tab === 'default' ? 'on' : ''}`} onClick={() => setTab('default')}>
-            ডিফল্ট ({SHAPE_PRESETS.length})
+            Default ({SHAPE_PRESETS.length})
           </button>
           <button className={`px-toggle-pill ${tab === 'user' ? 'on' : ''}`} onClick={() => setTab('user')}>
-            আমার ({userStyles.length})
+            Mine ({userStyles.length})
           </button>
         </div>
 
-        <button className="chip-btn" style={{ padding: '3px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }} onClick={handleSave}>
-          <Plus size={12} /> বর্তমান সেভ
+        <button
+          className="chip-btn"
+          style={{ padding: '3px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}
+          onClick={() => {
+            setDraftName(`Shape ${userStyles.length + 1}`);
+            setSavingOpen((v) => !v);
+          }}
+        >
+          <Plus size={12} /> Save Current
         </button>
       </div>
+
+      {savingOpen && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+          <input
+            type="text"
+            autoFocus
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleConfirmSave();
+              if (e.key === 'Escape') setSavingOpen(false);
+            }}
+            placeholder="Style name..."
+            style={{
+              flex: 1,
+              background: '#0f172a',
+              border: '1px solid #38bdf8',
+              borderRadius: 8,
+              color: '#f8fafc',
+              fontSize: 11,
+              padding: '4px 8px',
+              outline: 'none'
+            }}
+          />
+          <button className="chip-btn active" style={{ padding: '4px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 3 }} onClick={handleConfirmSave}>
+            <Check size={12} /> Save
+          </button>
+          <button className="chip-btn" style={{ padding: '4px 7px' }} onClick={() => setSavingOpen(false)}>
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       <div className="scroll-row" style={{ paddingTop: 4 }}>
         {list.map((item) => (
@@ -214,7 +260,7 @@ export default function ShapeStylePresets({ layer, updateLayer, onRequestDelete 
             }}
           >
             {tab === 'user' && (
-              <button className="asset-del-btn" title="ডিলিট" onClick={(e) => handleDel(e, item)}>
+              <button className="asset-del-btn" title="Delete" onClick={(e) => handleDel(e, item)}>
                 <X size={10} />
               </button>
             )}
@@ -235,7 +281,7 @@ export default function ShapeStylePresets({ layer, updateLayer, onRequestDelete 
 
         {tab === 'user' && userStyles.length === 0 && (
           <div style={{ fontSize: 11, color: '#64748b', padding: '14px 4px' }}>
-            শেপ সাজিয়ে "+ বর্তমান সেভ" চাপলে এখানে জমা থাকবে।
+            Tap "+ Save Current" to store your shape style here.
           </div>
         )}
       </div>

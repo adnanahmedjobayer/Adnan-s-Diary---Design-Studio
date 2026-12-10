@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, X, Wand2, RotateCcw, Check } from 'lucide-react';
-import OwnerTrainerPanel, { useOwnerTrainerGate } from '../ai/OwnerTrainerPanel.jsx';
+import OwnerTrainerPanel, { useOwnerTrainerGate } from '../ai/OwnerTrainerPanel';
 
 const cloneBg = (bg) => {
   if (!bg) return null;
@@ -11,7 +11,12 @@ const cloneBg = (bg) => {
   };
 };
 
-const alignTextBn = (a) => (a === 'left' ? 'বাম' : a === 'right' ? 'ডান' : 'মাঝখান');
+const ISSUE_LABELS = {
+  'fix-contrast': 'Low text contrast',
+  'fix-safe-zone': 'Layer near canvas edge',
+  'fix-center-align': 'Slight center offset',
+  'fix-hierarchy': 'Similar text sizes'
+};
 
 export default function DesignCoachModal({
   open,
@@ -27,9 +32,9 @@ export default function DesignCoachModal({
   const [loading, setLoading] = useState(false);
   const [hasModified, setHasModified] = useState(false);
   const [applyVignetteToo, setApplyVignetteToo] = useState(false);
+  const [addAccents, setAddAccents] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  // 'none' | 'user' | 'owner'
   const [loopMode, setLoopMode] = useState('none');
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewInfo, setReviewInfo] = useState('');
@@ -53,7 +58,6 @@ export default function DesignCoachModal({
       setReviewInfo('');
       rejectedRef.current = [];
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
@@ -82,7 +86,6 @@ export default function DesignCoachModal({
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, loopMode, canvasSize, selectedId, refreshTick]);
 
   if (!open) return null;
@@ -102,7 +105,8 @@ export default function DesignCoachModal({
         canvasSize,
         rejectedVectors: rejectedRef.current,
         includeUserTaste: mode !== 'owner',
-        explore
+        explore,
+        addAccents: mode !== 'owner' && addAccents
       });
       setCurCandidate(res);
       setHasModified(true);
@@ -117,13 +121,20 @@ export default function DesignCoachModal({
       const p = res.prediction;
       const criticTxt =
         p.criticScore !== null && p.criticScore !== undefined
-          ? ` • স্কোর:${Math.round(p.criticScore * 100)}%`
+          ? ` • Score: ${Math.round(p.criticScore * 100)}%`
           : '';
+      const extras = [
+        p.headCardBg ? 'Card' : null,
+        p.strokeEnabled ? 'Stroke' : null,
+        p.shadowEnabled ? 'Shadow' : null
+      ]
+        .filter(Boolean)
+        .join('+');
       setReviewInfo(
-        `হেডলাইন: (${Math.round(p.headX)}%,${Math.round(p.headY)}%) [${alignTextBn(p.headAlign)}] • সাব: (${Math.round(p.subX)}%,${Math.round(p.subY)}%) [${alignTextBn(p.subAlign)}] • ${p.headSize}px${criticTxt}`
+        `Pos (${Math.round(p.headX)}%,${Math.round(p.headY)}%) • ${p.headSize}px • ${p.headAlign}${extras ? ` • ${extras}` : ''}${criticTxt}`
       );
     } catch {
-      setReviewInfo('নতুন ডিজাইন তৈরি করা যায়নি');
+      setReviewInfo('Unable to generate design');
     } finally {
       setReviewBusy(false);
     }
@@ -164,7 +175,7 @@ export default function DesignCoachModal({
     if (reviewBusy || !curCandidate?.prediction?.rawVector) return;
     if (!liked) pushCurrentRejection(12);
     setReviewBusy(true);
-    setReviewInfo(liked ? 'আপনার পার্সোনাল পছন্দে সেভ হচ্ছে...' : 'অপছন্দটি বাদ দিয়ে নতুন ডিজাইন বানাচ্ছে...');
+    setReviewInfo(liked ? 'Saving to personal taste...' : 'Learning & regenerating...');
     try {
       const { recordUserDesignFeedback } = await import('../ai/index.js');
       const stats = await recordUserDesignFeedback({
@@ -176,7 +187,7 @@ export default function DesignCoachModal({
       });
       setUserStats(stats);
       if (liked) {
-        setReviewInfo(`👍 পার্সোনাল প্রোফাইলে সেভ হয়েছে! (👍${stats.likes} 👎${stats.dislikes})`);
+        setReviewInfo(`Saved! (+${stats.likes} / -${stats.dislikes})`);
         setReviewBusy(false);
         return;
       }
@@ -194,7 +205,7 @@ export default function DesignCoachModal({
       const { resetUserPersonalTaste } = await import('../ai/index.js');
       const stats = await resetUserPersonalTaste();
       setUserStats(stats);
-      setReviewInfo('আপনার পার্সোনাল পছন্দ রিসেট হয়েছে');
+      setReviewInfo('Personal taste reset');
     } catch {}
   };
 
@@ -222,7 +233,7 @@ export default function DesignCoachModal({
   const handleApproveAndNext = async () => {
     if (reviewBusy) return;
     setReviewBusy(true);
-    setReviewInfo('Actor ও Critic মডেল শিখছে...');
+    setReviewInfo('Training Actor & Critic...');
     try {
       const { approveAndTrainReviewDesign } = await import('../ai/index.js');
       const trained = await approveAndTrainReviewDesign({
@@ -231,7 +242,7 @@ export default function DesignCoachModal({
         canvasSize
       });
       rejectedRef.current = [];
-      setReviewInfo(`শিখেছে! 👍 ${trained.totalTrained}টি • পরেরটি তৈরি হচ্ছে...`);
+      setReviewInfo(`Trained (${trained.totalTrained})! Generating next...`);
       await spawnNextCandidate(
         initialBgRef.current || bgConfig,
         initialLayersRef.current || layers,
@@ -239,7 +250,7 @@ export default function DesignCoachModal({
         true
       );
     } catch (err) {
-      setReviewInfo(err?.message || 'শেখানো যায়নি');
+      setReviewInfo(err?.message || 'Training failed');
       setReviewBusy(false);
     }
   };
@@ -248,7 +259,7 @@ export default function DesignCoachModal({
     if (reviewBusy) return;
     pushCurrentRejection(10);
     setReviewBusy(true);
-    setReviewInfo('Critic অপছন্দটি শিখছে ও নতুন ডিজাইন বানাচ্ছে...');
+    setReviewInfo('Updating Critic & regenerating...');
     try {
       const rawVector = curCandidate?.prediction?.rawVector;
       if (rawVector) {
@@ -282,6 +293,21 @@ export default function DesignCoachModal({
           : l
       )
     );
+  };
+
+  const handleQuickApply = (mode) => {
+    if (!report?.applyNeuralDesign) return;
+    setHasModified(true);
+    const next = report.applyNeuralDesign(layers, 0, mode, addAccents);
+    onUpdateLayers(next);
+  };
+
+  const handleFixHealthIssues = () => {
+    if (!report?.health?.applyAll) return;
+    setHasModified(true);
+    const fixed = report.health.applyAll(layers);
+    onUpdateLayers(fixed);
+    setRefreshTick((t) => t + 1);
   };
 
   const handleResetToOriginal = () => {
@@ -318,8 +344,8 @@ export default function DesignCoachModal({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: '#7dd3fc' }}>
-            {isOwner ? '🤖 AI রিভিউ লুপ' : '✨ AI ডিজাইন জেনারেটর'}{' '}
-            {reviewBusy ? '(তৈরি হচ্ছে...)' : ''}
+            {isOwner ? 'AI Review Loop' : 'AI Design Studio'}{' '}
+            {reviewBusy ? '(Working...)' : ''}
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
             <button
@@ -335,7 +361,7 @@ export default function DesignCoachModal({
                 cursor: 'pointer'
               }}
             >
-              আসল অবস্থা
+              Original
             </button>
             <button
               type="button"
@@ -350,7 +376,7 @@ export default function DesignCoachModal({
                 cursor: 'pointer'
               }}
             >
-              {isOwner ? 'শেষ করুন' : 'ফিরে যান'}
+              Back
             </button>
           </div>
         </div>
@@ -377,7 +403,7 @@ export default function DesignCoachModal({
                 cursor: 'pointer'
               }}
             >
-              👎 বদলাও
+              Dislike
             </button>
             <button
               type="button"
@@ -395,7 +421,7 @@ export default function DesignCoachModal({
                 cursor: 'pointer'
               }}
             >
-              👍 পছন্দ (শেখো ও পরেরটা)
+              Like & Train
             </button>
           </div>
         ) : (
@@ -417,7 +443,7 @@ export default function DesignCoachModal({
                     cursor: 'pointer'
                   }}
                 >
-                  👍 পছন্দ
+                  Like
                 </button>
                 <button
                   type="button"
@@ -434,11 +460,11 @@ export default function DesignCoachModal({
                     cursor: 'pointer'
                   }}
                 >
-                  👎 অপছন্দ
+                  Dislike
                 </button>
               </div>
               <div style={{ fontSize: 10, color: '#94a3b8', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span>পার্সোনাল: 👍{userStats.likes}/👎{userStats.dislikes}</span>
+                <span>Taste: +{userStats.likes}/-{userStats.dislikes}</span>
                 {userStats.total > 0 && (
                   <button
                     type="button"
@@ -452,7 +478,7 @@ export default function DesignCoachModal({
                       padding: 0
                     }}
                   >
-                    রিসেট
+                    Reset
                   </button>
                 )}
               </div>
@@ -478,7 +504,7 @@ export default function DesignCoachModal({
                   gap: 5
                 }}
               >
-                <Wand2 size={13} /> আরেকটি বানাও
+                <Wand2 size={13} /> Generate Next
               </button>
               <button
                 type="button"
@@ -500,7 +526,7 @@ export default function DesignCoachModal({
                   gap: 5
                 }}
               >
-                <Check size={14} /> এটি ব্যবহার করুন
+                <Check size={14} /> Apply
               </button>
             </div>
           </>
@@ -510,6 +536,9 @@ export default function DesignCoachModal({
   }
 
   const pred = report?.nnPrediction;
+  const health = report?.health;
+  const scoreColor =
+    (health?.score ?? 100) >= 90 ? '#4ade80' : (health?.score ?? 100) >= 75 ? '#38bdf8' : '#fbbf24';
 
   return (
     <div className="modal-backdrop" style={{ zIndex: 205 }} onClick={onClose}>
@@ -523,7 +552,7 @@ export default function DesignCoachModal({
             onClick={ownerGate.handleSecretTap}
             style={{ fontSize: 14, fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
           >
-            <Sparkles size={16} color="#38bdf8" /> স্মার্ট ডিজাইন AI প্রো
+            <Sparkles size={16} color="#38bdf8" /> Smart Design AI
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {hasModified && (
@@ -532,7 +561,7 @@ export default function DesignCoachModal({
                 style={{ padding: '3px 8px', fontSize: 10, display: 'flex', alignItems: 'center', gap: 4, borderColor: '#fbbf24', color: '#fbbf24' }}
                 onClick={handleResetToOriginal}
               >
-                <RotateCcw size={11} /> আগের অবস্থায়
+                <RotateCcw size={11} /> Reset
               </button>
             )}
             <button className="layer-close-btn" onClick={onClose}><X size={15} /></button>
@@ -541,38 +570,86 @@ export default function DesignCoachModal({
 
         {loading && !report ? (
           <div style={{ textAlign: 'center', padding: '28px 12px', fontSize: 12, color: '#94a3b8' }}>
-            Deep Neural v12 ছবি ও লেখা বিশ্লেষণ করছে...
+            Analyzing layout & saliency...
           </div>
         ) : report ? (
           <>
             <div className="coach-score-card" style={{ marginBottom: 10 }}>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc' }}>
-                  {report.isTrained ? 'Deep Neural v12 (ট্রেইনড Actor-Critic)' : 'Deep Neural v12 প্রস্তুত'}
+              {health && (
+                <div className="coach-score-badge" style={{ borderColor: scoreColor }}>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: scoreColor }}>
+                    {health.score}
+                  </span>
+                  <span style={{ fontSize: 8, color: '#94a3b8' }}>SCORE</span>
                 </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 3 }}>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc' }}>
+                  {report.isTrained ? 'Offline Neural v13 (Trained)' : 'Offline Neural v13 Ready'}
+                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
                   {report.bgSummary} • {report.genreLabel}
                 </div>
-                <div style={{ fontSize: 10, color: '#38bdf8', marginTop: 3 }}>
-                  AI নির্ধারিত জোন: {report.zoneLabel} • {report.fontCount}টি ফন্ট
-                  {userStats.total > 0 ? ` • পার্সোনাল: 👍${userStats.likes}/👎${userStats.dislikes}` : ''}
+                <div style={{ fontSize: 10, color: '#38bdf8', marginTop: 2 }}>
+                  Zone: {report.zoneLabel} • {report.fontCount} fonts
+                  {userStats.total > 0 ? ` • Taste: +${userStats.likes}/-${userStats.dislikes}` : ''}
                 </div>
-                {pred && (
-                  <div style={{ fontSize: 10, color: '#cbd5e1', marginTop: 5, lineHeight: 1.5 }}>
-                    অবস্থান: ({Math.round(pred.headX)}%, {Math.round(pred.headY)}%) • {alignTextBn(pred.headAlign)} • {pred.headSize}px
-                    {report.predictedFont ? ` • ${report.predictedFont}` : ''}
-                    {pred.criticScore !== null && pred.criticScore !== undefined
-                      ? ` • স্কোর: ${Math.round(pred.criticScore * 100)}%`
-                      : ''}
-                  </div>
-                )}
               </div>
+              {health?.issues?.length > 0 && (
+                <button
+                  type="button"
+                  className="chip-btn active"
+                  style={{ padding: '5px 9px', fontSize: 10, borderColor: '#fbbf24', color: '#fbbf24' }}
+                  onClick={handleFixHealthIssues}
+                >
+                  Fix ({health.issues.length})
+                </button>
+              )}
             </div>
+
+            {health?.issues?.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 10 }}>
+                {health.issues.map((iss) => (
+                  <span
+                    key={iss.id}
+                    style={{
+                      fontSize: 10,
+                      color: '#fde68a',
+                      background: 'rgba(251, 191, 36, 0.12)',
+                      border: '1px solid rgba(251, 191, 36, 0.3)',
+                      borderRadius: 999,
+                      padding: '2px 8px'
+                    }}
+                  >
+                    {ISSUE_LABELS[iss.id] || 'Layout tip'}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {report.hasUnlockedText && pred && (
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 5 }}>
+                  Quick AI Tools:
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button type="button" className="chip-btn" style={{ padding: '5px 10px', fontSize: 11 }} onClick={() => handleQuickApply('layout')}>
+                    Auto Layout
+                  </button>
+                  <button type="button" className="chip-btn" style={{ padding: '5px 10px', fontSize: 11 }} onClick={() => handleQuickApply('style')}>
+                    Color & Shadow
+                  </button>
+                  <button type="button" className="chip-btn" style={{ padding: '5px 10px', fontSize: 11 }} onClick={() => handleQuickApply('font')}>
+                    Best Font
+                  </button>
+                </div>
+              </div>
+            )}
 
             {report.palette?.length > 0 && (
               <div style={{ marginBottom: 10 }}>
                 <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 5 }}>
-                  ছবির পিক্সেল থেকে পাওয়া রঙ (ট্যাপ করলেই লেখায় বসবে):
+                  Canvas Palette:
                 </div>
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                   {report.palette.map((p) => (
@@ -609,7 +686,7 @@ export default function DesignCoachModal({
               </div>
             )}
 
-            {onUpdateBg && !bgConfig?.transparent && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
               <label
                 style={{
                   display: 'flex',
@@ -617,27 +694,46 @@ export default function DesignCoachModal({
                   gap: 6,
                   fontSize: 11,
                   color: '#cbd5e1',
-                  marginBottom: 10,
                   cursor: 'pointer'
                 }}
               >
                 <input
                   type="checkbox"
-                  checked={applyVignetteToo}
-                  onChange={(e) => setApplyVignetteToo(e.target.checked)}
+                  checked={addAccents}
+                  onChange={(e) => setAddAccents(e.target.checked)}
                 />
-                <span>AI নির্ধারিত ভিনিয়েট ও আলো প্রয়োগ করুন</span>
+                <span>Add decorative divider / accent shape</span>
               </label>
-            )}
+
+              {onUpdateBg && !bgConfig?.transparent && (
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 11,
+                    color: '#cbd5e1',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={applyVignetteToo}
+                    onChange={(e) => setApplyVignetteToo(e.target.checked)}
+                  />
+                  <span>Apply AI vignette</span>
+                </label>
+              )}
+            </div>
 
             {!report.hasUnlockedText && (
               <div style={{ fontSize: 11, color: '#fbbf24', textAlign: 'center', marginBottom: 12 }}>
-                সাজানোর জন্য ক্যানভাসে অন্তত একটি আনলকড টেক্সট রাখুন।
+                Add an unlocked text layer to auto-design.
               </div>
             )}
 
             <div className="modal-actions">
-              <button className="btn-secondary" onClick={onClose}>বন্ধ করুন</button>
+              <button className="btn-secondary" onClick={onClose}>Close</button>
               <button
                 className="btn-primary"
                 disabled={!report.hasUnlockedText || !pred}
@@ -645,7 +741,7 @@ export default function DesignCoachModal({
                 onClick={handleStartUserGenerator}
               >
                 <Wand2 size={14} />
-                {hasModified ? 'নতুন ডিজাইন জেনারেট করুন' : 'AI দিয়ে অটো সাজান'}
+                {hasModified ? 'Redesign Again' : 'Auto Design'}
               </button>
             </div>
 

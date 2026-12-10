@@ -18,12 +18,14 @@ import {
   getDocs,
   getFirestore,
   increment,
+  initializeFirestore,
   limit,
   orderBy,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
-  updateDoc,
-  where
+  updateDoc
 } from 'firebase/firestore';
 import { FIREBASE_CONFIG, isFirebaseReady } from './firebaseConfig';
 
@@ -32,17 +34,34 @@ let authInstance = null;
 let dbInstance = null;
 let providerInstance = null;
 
+let assetsMemCache = { items: [], at: 0 };
+let quotesMemCache = { items: [], at: 0 };
+
 function ensureFirebase() {
   if (!isFirebaseReady()) return null;
   if (!appInstance) {
     appInstance = getApps().length ? getApps()[0] : initializeApp(FIREBASE_CONFIG);
     authInstance = getAuth(appInstance);
-    dbInstance = getFirestore(appInstance);
+    try {
+      dbInstance = initializeFirestore(appInstance, {
+        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+      });
+    } catch {
+      dbInstance = getFirestore(appInstance);
+    }
     providerInstance = new GoogleAuthProvider();
     providerInstance.setCustomParameters({ prompt: 'select_account' });
     getRedirectResult(authInstance).catch(() => {});
   }
   return { auth: authInstance, db: dbInstance, provider: providerInstance };
+}
+
+export function getCachedCommunityAssets() {
+  return assetsMemCache.items;
+}
+
+export function getCachedCommunityQuotes() {
+  return quotesMemCache.items;
 }
 
 export function subscribeAuth(cb) {
@@ -90,35 +109,55 @@ export async function signOutGoogle() {
   await signOut(fb.auth);
 }
 
-export async function fetchCommunityAssets(category = 'all') {
+export async function fetchCommunityAssets(force = false) {
   const fb = ensureFirebase();
   if (!fb) return [];
+  if (!force && assetsMemCache.items.length > 0 && Date.now() - assetsMemCache.at < 60000) {
+    return assetsMemCache.items;
+  }
   const col = collection(fb.db, 'community_assets');
-  const q =
-    category && category !== 'all'
-      ? query(col, where('category', '==', category), orderBy('createdAt', 'desc'), limit(40))
-      : query(col, orderBy('createdAt', 'desc'), limit(40));
+  const q = query(col, orderBy('createdAt', 'desc'), limit(80));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  assetsMemCache = { items: list, at: Date.now() };
+  return list;
 }
 
 export async function createCommunityAsset(payload) {
   const fb = ensureFirebase();
   if (!fb) throw new Error('Firebase config missing');
   const col = collection(fb.db, 'community_assets');
-  const docRef = await addDoc(col, {
+  const baseData = {
     ...payload,
     likesCount: 0,
     likedBy: [],
-    downloadsCount: 0,
+    downloadsCount: 0
+  };
+  const docRef = await addDoc(col, {
+    ...baseData,
     createdAt: serverTimestamp()
   });
-  return docRef.id;
+  const localItem = { id: docRef.id, ...baseData, createdAt: { seconds: Math.floor(Date.now() / 1000) } };
+  assetsMemCache = { items: [localItem, ...assetsMemCache.items], at: Date.now() };
+  return localItem;
 }
 
 export async function toggleAssetLike(assetId, uid, currentlyLiked) {
   const fb = ensureFirebase();
   if (!fb || !uid) return;
+  assetsMemCache = {
+    ...assetsMemCache,
+    items: assetsMemCache.items.map((x) => {
+      if (x.id !== assetId) return x;
+      const prev = Array.isArray(x.likedBy) ? x.likedBy : [];
+      const nextLiked = currentlyLiked ? prev.filter((u) => u !== uid) : [...prev, uid];
+      return {
+        ...x,
+        likedBy: nextLiked,
+        likesCount: Math.max(0, (x.likesCount || 0) + (currentlyLiked ? -1 : 1))
+      };
+    })
+  };
   const ref = doc(fb.db, 'community_assets', assetId);
   await updateDoc(ref, {
     likedBy: currentlyLiked ? arrayRemove(uid) : arrayUnion(uid),
@@ -139,37 +178,61 @@ export async function incrementAssetDownload(assetId) {
 export async function deleteCommunityAsset(assetId) {
   const fb = ensureFirebase();
   if (!fb) return;
+  assetsMemCache = {
+    ...assetsMemCache,
+    items: assetsMemCache.items.filter((x) => x.id !== assetId)
+  };
   await deleteDoc(doc(fb.db, 'community_assets', assetId));
 }
 
-export async function fetchCommunityQuotes(category = 'all') {
+export async function fetchCommunityQuotes(force = false) {
   const fb = ensureFirebase();
   if (!fb) return [];
+  if (!force && quotesMemCache.items.length > 0 && Date.now() - quotesMemCache.at < 60000) {
+    return quotesMemCache.items;
+  }
   const col = collection(fb.db, 'community_quotes');
-  const q =
-    category && category !== 'all'
-      ? query(col, where('category', '==', category), orderBy('createdAt', 'desc'), limit(50))
-      : query(col, orderBy('createdAt', 'desc'), limit(50));
+  const q = query(col, orderBy('createdAt', 'desc'), limit(80));
   const snap = await getDocs(q);
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  quotesMemCache = { items: list, at: Date.now() };
+  return list;
 }
 
 export async function createCommunityQuote(payload) {
   const fb = ensureFirebase();
   if (!fb) throw new Error('Firebase config missing');
   const col = collection(fb.db, 'community_quotes');
-  const docRef = await addDoc(col, {
+  const baseData = {
     ...payload,
     likesCount: 0,
-    likedBy: [],
+    likedBy: []
+  };
+  const docRef = await addDoc(col, {
+    ...baseData,
     createdAt: serverTimestamp()
   });
-  return docRef.id;
+  const localItem = { id: docRef.id, ...baseData, createdAt: { seconds: Math.floor(Date.now() / 1000) } };
+  quotesMemCache = { items: [localItem, ...quotesMemCache.items], at: Date.now() };
+  return localItem;
 }
 
 export async function toggleQuoteLike(quoteId, uid, currentlyLiked) {
   const fb = ensureFirebase();
   if (!fb || !uid) return;
+  quotesMemCache = {
+    ...quotesMemCache,
+    items: quotesMemCache.items.map((x) => {
+      if (x.id !== quoteId) return x;
+      const prev = Array.isArray(x.likedBy) ? x.likedBy : [];
+      const nextLiked = currentlyLiked ? prev.filter((u) => u !== uid) : [...prev, uid];
+      return {
+        ...x,
+        likedBy: nextLiked,
+        likesCount: Math.max(0, (x.likesCount || 0) + (currentlyLiked ? -1 : 1))
+      };
+    })
+  };
   const ref = doc(fb.db, 'community_quotes', quoteId);
   await updateDoc(ref, {
     likedBy: currentlyLiked ? arrayRemove(uid) : arrayUnion(uid),
@@ -180,5 +243,9 @@ export async function toggleQuoteLike(quoteId, uid, currentlyLiked) {
 export async function deleteCommunityQuote(quoteId) {
   const fb = ensureFirebase();
   if (!fb) return;
+  quotesMemCache = {
+    ...quotesMemCache,
+    items: quotesMemCache.items.filter((x) => x.id !== quoteId)
+  };
   await deleteDoc(doc(fb.db, 'community_quotes', quoteId));
 }

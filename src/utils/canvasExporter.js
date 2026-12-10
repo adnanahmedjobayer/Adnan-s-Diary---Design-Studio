@@ -162,15 +162,63 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
 
   if (layer.type === 'shape') {
     try {
-      drawable = await svgShapeToImage(
-        layer.shapeId,
-        layer.color,
-        layer.strokeEnabled ? (layer.strokeColor || '#ffffff') : null,
-        layer.strokeEnabled ? (layer.strokeWidth ?? 2) : 0,
-        layer.customShape,
-        Boolean(layer.strokeDash),
-        Boolean(layer.shapeFillOff)
-      );
+      if (layer.maskImageSrc) {
+        const maskShape = await svgShapeToImage(
+          layer.shapeId,
+          '#ffffff',
+          null,
+          0,
+          layer.customShape,
+          false,
+          Boolean(layer.shapeFillOff)
+        );
+        const mImg = await loadDecodedImage(layer.maskImageSrc);
+        const mw = Math.max(2, Math.round(w));
+        const mh = Math.max(2, Math.round(h));
+        const mCan = document.createElement('canvas');
+        mCan.width = mw;
+        mCan.height = mh;
+        const mCtx = mCan.getContext('2d');
+
+        const mz = layer.maskZoom ?? 1;
+        const mx = ((layer.maskX ?? 0) / 100) * mw;
+        const my = ((layer.maskY ?? 0) / 100) * mh;
+        const imgR = (mImg.naturalWidth || 1) / (mImg.naturalHeight || 1);
+        const boxR = mw / mh;
+        let dw = mw * mz;
+        let dh = mh * mz;
+        if (imgR > boxR) dw = dh * imgR;
+        else dh = dw / imgR;
+
+        mCtx.drawImage(mImg, mw / 2 + mx - dw / 2, mh / 2 + my - dh / 2, dw, dh);
+        mCtx.globalCompositeOperation = 'destination-in';
+        mCtx.drawImage(maskShape, 0, 0, mw, mh);
+
+        if (layer.strokeEnabled) {
+          const strokeShape = await svgShapeToImage(
+            layer.shapeId,
+            'transparent',
+            layer.strokeColor || '#ffffff',
+            layer.strokeWidth ?? 2,
+            layer.customShape,
+            Boolean(layer.strokeDash),
+            true
+          );
+          mCtx.globalCompositeOperation = 'source-over';
+          mCtx.drawImage(strokeShape, 0, 0, mw, mh);
+        }
+        drawable = mCan;
+      } else {
+        drawable = await svgShapeToImage(
+          layer.shapeId,
+          layer.color,
+          layer.strokeEnabled ? (layer.strokeColor || '#ffffff') : null,
+          layer.strokeEnabled ? (layer.strokeWidth ?? 2) : 0,
+          layer.customShape,
+          Boolean(layer.strokeDash),
+          Boolean(layer.shapeFillOff)
+        );
+      }
     } catch {}
   } else if (isMedia && layer.src) {
     try {
@@ -316,6 +364,14 @@ export async function drawSingleLayerToCtx(ctx, layer, outW, outH, scale) {
     ctx.save();
     ctx.globalAlpha = layerOpacity;
     if (filterParts.length) ctx.filter = filterParts.join(' ');
+    if (layer.glowEnabled) {
+      const gb = (layer.glowBlur ?? 14) * scale;
+      const gc = layer.glowColor || '#38bdf8';
+      ctx.filter = (ctx.filter && ctx.filter !== 'none' ? ctx.filter + ' ' : '') + `drop-shadow(0px 0px ${gb}px ${gc})`;
+    }
+    if (layer.blendMode && layer.blendMode !== 'normal') {
+      ctx.globalCompositeOperation = layer.blendMode;
+    }
     if (layer.shadow) {
       ctx.shadowColor = layer.shadowColor || 'rgba(0,0,0,0.8)';
       ctx.shadowBlur = (layer.shadowBlur ?? 8) * scale;

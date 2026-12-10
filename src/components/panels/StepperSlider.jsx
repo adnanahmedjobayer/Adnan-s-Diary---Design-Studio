@@ -40,7 +40,7 @@ export default function StepperSlider({
         style={btnStyle}
         onClick={() => onChange?.(clampRound(current - step))}
         disabled={current <= min}
-        title="কমান"
+        title="Decrease"
       >
         <Minus size={12} />
       </button>
@@ -60,7 +60,7 @@ export default function StepperSlider({
         style={btnStyle}
         onClick={() => onChange?.(clampRound(current + step))}
         disabled={current >= max}
-        title="বাড়ান"
+        title="Increase"
       >
         <Plus size={12} />
       </button>

@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check, Copy, Heart, LogIn, LogOut, Plus, Quote, Share2, Trash2, X
+  ArrowLeft, Check, Copy, Heart, LogIn, LogOut, Plus,
+  RefreshCw, Share2, Trash2, User
 } from 'lucide-react';
 import { isFirebaseReady } from './firebaseConfig';
 import {
   createCommunityQuote,
   deleteCommunityQuote,
   fetchCommunityQuotes,
+  getCachedCommunityQuotes,
   signInWithGoogle,
   signOutGoogle,
   toggleQuoteLike
@@ -32,22 +34,35 @@ export default function QuotesModal({
   onUseQuote
 }) {
   const [category, setCategory] = useState('all');
-  const [quotes, setQuotes] = useState([]);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [allQuotes, setAllQuotes] = useState(() => getCachedCommunityQuotes());
   const [loading, setLoading] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [postCat, setPostCat] = useState('diary');
   const [postText, setPostText] = useState('');
   const [posting, setPosting] = useState(false);
 
+  const profileWrapRef = useRef(null);
   const configured = isFirebaseReady();
 
-  const loadQuotes = async (cat = category) => {
+  useEffect(() => {
+    const closeMenu = (e) => {
+      if (profileWrapRef.current && !profileWrapRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, []);
+
+  const loadQuotes = async (force = false) => {
     if (!configured) return;
-    setLoading(true);
+    if (!allQuotes.length) setLoading(true);
     try {
-      const list = await fetchCommunityQuotes(cat);
-      setQuotes(list);
+      const list = await fetchCommunityQuotes(force);
+      setAllQuotes(list);
     } catch (err) {
       showToast(err?.message || 'Failed to load quotes', 'error');
     } finally {
@@ -57,13 +72,25 @@ export default function QuotesModal({
 
   useEffect(() => {
     if (open && configured) {
-      loadQuotes(category);
+      loadQuotes(false);
     }
-  }, [open, category, configured]);
+    if (!open) {
+      setMenuOpen(false);
+    }
+  }, [open, configured]);
+
+  const filteredQuotes = useMemo(() => {
+    return allQuotes.filter((q) => {
+      if (category !== 'all' && q.category !== category) return false;
+      if (onlyMine && (!user || q.authorUid !== user.uid)) return false;
+      return true;
+    });
+  }, [allQuotes, category, onlyMine, user]);
 
   if (!open) return null;
 
   const handleAuthClick = async () => {
+    setMenuOpen(false);
     if (!configured) {
       showToast('Add Firebase config first', 'error');
       return;
@@ -71,6 +98,8 @@ export default function QuotesModal({
     try {
       if (user) {
         await signOutGoogle();
+        setOnlyMine(false);
+        setComposeOpen(false);
         showToast('Signed out', 'info');
       } else {
         await signInWithGoogle();
@@ -78,6 +107,16 @@ export default function QuotesModal({
     } catch (err) {
       showToast(err?.message || 'Sign in failed', 'error');
     }
+  };
+
+  const handlePlusClick = () => {
+    setMenuOpen(false);
+    if (!user) {
+      showToast('Sign in to post quotes', 'info');
+      setMenuOpen(true);
+      return;
+    }
+    setComposeOpen((v) => !v);
   };
 
   const handlePostQuote = async () => {
@@ -92,17 +131,19 @@ export default function QuotesModal({
     }
     setPosting(true);
     try {
-      await createCommunityQuote({
+      const created = await createCommunityQuote({
         text: clean,
         category: postCat,
         authorUid: user.uid,
         authorName: user.name,
         authorPhoto: user.photo
       });
+      if (created) {
+        setAllQuotes((prev) => [created, ...prev]);
+      }
       showToast('Quote posted', 'success');
       setPostText('');
       setComposeOpen(false);
-      await loadQuotes(category);
     } catch (err) {
       showToast(err?.message || 'Post failed', 'error');
     } finally {
@@ -118,7 +159,7 @@ export default function QuotesModal({
     const likedList = Array.isArray(q.likedBy) ? q.likedBy : [];
     const isLiked = likedList.includes(user.uid);
 
-    setQuotes((prev) =>
+    setAllQuotes((prev) =>
       prev.map((x) => {
         if (x.id !== q.id) return x;
         const nextLiked = isLiked
@@ -135,7 +176,7 @@ export default function QuotesModal({
     try {
       await toggleQuoteLike(q.id, user.uid, isLiked);
     } catch {
-      loadQuotes(category);
+      loadQuotes(true);
     }
   };
 
@@ -160,7 +201,7 @@ export default function QuotesModal({
   const handleDelete = async (q) => {
     try {
       await deleteCommunityQuote(q.id);
-      setQuotes((prev) => prev.filter((x) => x.id !== q.id));
+      setAllQuotes((prev) => prev.filter((x) => x.id !== q.id));
       showToast('Quote deleted', 'info');
     } catch {
       showToast('Delete failed', 'error');
@@ -170,49 +211,99 @@ export default function QuotesModal({
   return (
     <div className="onl-overlay">
       <div className="onl-header">
-        <div className="onl-title">
-          <Quote size={17} color="#38bdf8" />
-          <span>Quotes</span>
+        <div className="onl-left">
+          <button type="button" className="onl-back-btn" onClick={onClose} title="Back">
+            <ArrowLeft size={16} />
+          </button>
+          <div className="onl-title">
+            <span>Quotes</span>
+            {onlyMine && (
+              <span className="onl-filter-tag" onClick={() => setOnlyMine(false)}>
+                Mine ×
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="onl-auth-bar">
-          {user ? (
-            <>
-              <div className="onl-user-pill">
-                {user.photo ? (
-                  <img src={user.photo} alt="" className="onl-avatar" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="onl-avatar">{(user.name || 'U')[0]}</span>
-                )}
-                <span className="onl-user-name">{user.name}</span>
-              </div>
-
-              <button
-                type="button"
-                className="onl-pill-btn primary"
-                onClick={() => setComposeOpen((v) => !v)}
-              >
-                <Plus size={13} /> Post
-              </button>
-
-              <button
-                type="button"
-                className="onl-pill-btn"
-                onClick={handleAuthClick}
-                title="Sign Out"
-              >
-                <LogOut size={13} />
-              </button>
-            </>
-          ) : (
-            <button type="button" className="onl-pill-btn primary" onClick={handleAuthClick}>
-              <LogIn size={13} /> Sign In
-            </button>
-          )}
-
-          <button type="button" className="layer-close-btn" onClick={onClose}>
-            <X size={15} />
+        <div className="onl-right">
+          <button
+            type="button"
+            className="onl-plus-btn"
+            onClick={handlePlusClick}
+            title="Post Quote"
+          >
+            <Plus size={18} />
           </button>
+
+          <div className="onl-profile-wrap" ref={profileWrapRef}>
+            <button
+              type="button"
+              className={`onl-profile-btn ${user ? 'online' : ''}`}
+              onClick={() => setMenuOpen((v) => !v)}
+              title="Account"
+            >
+              {user?.photo ? (
+                <img src={user.photo} alt="" referrerPolicy="no-referrer" />
+              ) : user ? (
+                <span style={{ fontSize: 13, fontWeight: 800 }}>{(user.name || 'U')[0]}</span>
+              ) : (
+                <User size={16} />
+              )}
+            </button>
+
+            {menuOpen && (
+              <div className="onl-dropdown">
+                <div className="onl-drop-user">
+                  {user?.photo ? (
+                    <img src={user.photo} alt="" className="onl-avatar" referrerPolicy="no-referrer" />
+                  ) : (
+                    <span className="onl-avatar">{user ? (user.name || 'U')[0] : 'G'}</span>
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="onl-drop-name">{user ? user.name : 'Guest User'}</div>
+                    <div className="onl-drop-email">
+                      {user ? user.email : 'Sign in to post & like'}
+                    </div>
+                  </div>
+                </div>
+
+                {user && (
+                  <button
+                    type="button"
+                    className={`onl-drop-item ${onlyMine ? 'active' : ''}`}
+                    onClick={() => {
+                      setOnlyMine((v) => !v);
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Check size={14} style={{ opacity: onlyMine ? 1 : 0.35 }} />
+                    <span>My Quotes</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="onl-drop-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    loadQuotes(true);
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  <span>Refresh</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`onl-drop-item ${user ? 'danger' : 'active'}`}
+                  onClick={handleAuthClick}
+                >
+                  {user ? <LogOut size={14} /> : <LogIn size={14} />}
+                  <span>{user ? 'Sign Out' : 'Sign In with Google'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -274,17 +365,25 @@ export default function QuotesModal({
           </div>
         )}
 
-        {configured && loading && (
-          <div className="onl-empty">Loading quotes...</div>
+        {configured && loading && filteredQuotes.length === 0 && (
+          <div className="onl-feed">
+            {[1, 2, 3].map((n) => (
+              <div key={n} className="onl-skel-card" style={{ padding: 12 }}>
+                <div className="onl-skel-line" style={{ width: '40%' }}><div className="theme-shimmer" /></div>
+                <div className="onl-skel-line" style={{ width: '92%', height: 16 }}><div className="theme-shimmer" /></div>
+                <div className="onl-skel-line" style={{ width: '72%', height: 16 }}><div className="theme-shimmer" /></div>
+              </div>
+            ))}
+          </div>
         )}
 
-        {configured && !loading && quotes.length === 0 && (
+        {configured && !loading && filteredQuotes.length === 0 && (
           <div className="onl-empty">No quotes found in this category.</div>
         )}
 
-        {configured && !loading && quotes.length > 0 && (
+        {configured && filteredQuotes.length > 0 && (
           <div className="onl-feed">
-            {quotes.map((q) => {
+            {filteredQuotes.map((q) => {
               const isLiked = Boolean(user && Array.isArray(q.likedBy) && q.likedBy.includes(user.uid));
               const isOwner = Boolean(user && user.uid === q.authorUid);
 

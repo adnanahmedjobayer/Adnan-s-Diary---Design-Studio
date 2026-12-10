@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Download, FileArchive, Heart, Image as ImageIcon,
-  LogIn, LogOut, Plus, Share2, Shapes, Sticker, Trash2, Type, X
+  ArrowLeft, Check, Download, FileArchive, Heart, Image as ImageIcon,
+  LogIn, LogOut, Plus, RefreshCw, Share2, Trash2, Type, User
 } from 'lucide-react';
 import { isDriveReady, isFirebaseReady } from './firebaseConfig';
 import {
   createCommunityAsset,
   deleteCommunityAsset,
   fetchCommunityAssets,
+  getCachedCommunityAssets,
   incrementAssetDownload,
   signInWithGoogle,
   signOutGoogle,
@@ -36,7 +37,7 @@ function createQuickThumbData(blob) {
     const img = new Image();
     img.onload = () => {
       try {
-        const s = 180;
+        const s = 140;
         const c = document.createElement('canvas');
         c.width = s;
         c.height = s;
@@ -46,7 +47,7 @@ function createQuickThumbData(blob) {
         if (r > 1) { dw = s * r; dx = (s - dw) / 2; }
         else { dh = s / r; dy = (s - dh) / 2; }
         ctx.drawImage(img, dx, dy, dw, dh);
-        resolve(c.toDataURL('image/webp', 0.78));
+        resolve(c.toDataURL('image/webp', 0.72));
       } catch {
         resolve(null);
       } finally {
@@ -79,9 +80,11 @@ export default function CommunityModal({
   onImportCommunityAsset
 }) {
   const [category, setCategory] = useState('all');
-  const [items, setItems] = useState([]);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [allItems, setAllItems] = useState(() => getCachedCommunityAssets());
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [upCat, setUpCat] = useState('sticker');
@@ -90,14 +93,25 @@ export default function CommunityModal({
   const [selectedShapeId, setSelectedShapeId] = useState('');
   const [uploading, setUploading] = useState(false);
 
+  const profileWrapRef = useRef(null);
   const configured = isFirebaseReady();
 
-  const loadList = async (cat = category) => {
+  useEffect(() => {
+    const closeMenu = (e) => {
+      if (profileWrapRef.current && !profileWrapRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', closeMenu);
+    return () => document.removeEventListener('pointerdown', closeMenu);
+  }, []);
+
+  const loadList = async (force = false) => {
     if (!configured) return;
-    setLoading(true);
+    if (!allItems.length) setLoading(true);
     try {
-      const list = await fetchCommunityAssets(cat);
-      setItems(list);
+      const list = await fetchCommunityAssets(force);
+      setAllItems(list);
     } catch (err) {
       showToast(err?.message || 'Failed to load community', 'error');
     } finally {
@@ -107,13 +121,25 @@ export default function CommunityModal({
 
   useEffect(() => {
     if (open && configured) {
-      loadList(category);
+      loadList(false);
     }
-  }, [open, category, configured]);
+    if (!open) {
+      setMenuOpen(false);
+    }
+  }, [open, configured]);
+
+  const filteredItems = useMemo(() => {
+    return allItems.filter((item) => {
+      if (category !== 'all' && item.category !== category) return false;
+      if (onlyMine && (!user || item.authorUid !== user.uid)) return false;
+      return true;
+    });
+  }, [allItems, category, onlyMine, user]);
 
   if (!open) return null;
 
   const handleAuthClick = async () => {
+    setMenuOpen(false);
     if (!configured) {
       showToast('Add Firebase config first', 'error');
       return;
@@ -121,6 +147,8 @@ export default function CommunityModal({
     try {
       if (user) {
         await signOutGoogle();
+        setOnlyMine(false);
+        setUploadOpen(false);
         showToast('Signed out', 'info');
       } else {
         await signInWithGoogle();
@@ -128,6 +156,16 @@ export default function CommunityModal({
     } catch (err) {
       showToast(err?.message || 'Sign in failed', 'error');
     }
+  };
+
+  const handlePlusClick = () => {
+    setMenuOpen(false);
+    if (!user) {
+      showToast('Sign in to upload', 'info');
+      setMenuOpen(true);
+      return;
+    }
+    setUploadOpen((v) => !v);
   };
 
   const handleSubmitUpload = async () => {
@@ -141,6 +179,7 @@ export default function CommunityModal({
     }
     setUploading(true);
     try {
+      let createdItem = null;
       if (upCat === 'shape') {
         const picked = userCustomShapes.find((s) => s.id === selectedShapeId);
         if (!picked?.customShape) {
@@ -148,7 +187,7 @@ export default function CommunityModal({
           setUploading(false);
           return;
         }
-        await createCommunityAsset({
+        createdItem = await createCommunityAsset({
           category: 'shape',
           title: upTitle.trim(),
           customShape: picked.customShape,
@@ -200,7 +239,7 @@ export default function CommunityModal({
         const ext = (fileName.split('.').pop() || '').toLowerCase();
         const uploaded = await uploadFileToDrive(fileBlob, fileName, mimeType);
 
-        await createCommunityAsset({
+        createdItem = await createCommunityAsset({
           category: upCat,
           title: upTitle.trim(),
           driveFileId: uploaded.fileId,
@@ -213,12 +252,14 @@ export default function CommunityModal({
         });
       }
 
+      if (createdItem) {
+        setAllItems((prev) => [createdItem, ...prev]);
+      }
       showToast('Published to Community', 'success');
       setUploadOpen(false);
       setUpTitle('');
       setUpFile(null);
       setSelectedShapeId('');
-      await loadList(category);
     } catch (err) {
       showToast(err?.message || 'Upload failed', 'error');
     } finally {
@@ -234,7 +275,7 @@ export default function CommunityModal({
     const likedList = Array.isArray(item.likedBy) ? item.likedBy : [];
     const isLiked = likedList.includes(user.uid);
 
-    setItems((prev) =>
+    setAllItems((prev) =>
       prev.map((x) => {
         if (x.id !== item.id) return x;
         const nextLiked = isLiked
@@ -251,7 +292,7 @@ export default function CommunityModal({
     try {
       await toggleAssetLike(item.id, user.uid, isLiked);
     } catch {
-      loadList(category);
+      loadList(true);
     }
   };
 
@@ -296,7 +337,7 @@ export default function CommunityModal({
   const handleDelete = async (item) => {
     try {
       await deleteCommunityAsset(item.id);
-      setItems((prev) => prev.filter((x) => x.id !== item.id));
+      setAllItems((prev) => prev.filter((x) => x.id !== item.id));
       showToast('Deleted', 'info');
     } catch {
       showToast('Delete failed', 'error');
@@ -313,49 +354,99 @@ export default function CommunityModal({
   return (
     <div className="onl-overlay">
       <div className="onl-header">
-        <div className="onl-title">
-          <Sticker size={17} color="#38bdf8" />
-          <span>Community</span>
+        <div className="onl-left">
+          <button type="button" className="onl-back-btn" onClick={onClose} title="Back">
+            <ArrowLeft size={16} />
+          </button>
+          <div className="onl-title">
+            <span>Community</span>
+            {onlyMine && (
+              <span className="onl-filter-tag" onClick={() => setOnlyMine(false)}>
+                Mine ×
+              </span>
+            )}
+          </div>
         </div>
 
-        <div className="onl-auth-bar">
-          {user ? (
-            <>
-              <div className="onl-user-pill">
-                {user.photo ? (
-                  <img src={user.photo} alt="" className="onl-avatar" referrerPolicy="no-referrer" />
-                ) : (
-                  <span className="onl-avatar">{(user.name || 'U')[0]}</span>
-                )}
-                <span className="onl-user-name">{user.name}</span>
-              </div>
-
-              <button
-                type="button"
-                className="onl-pill-btn primary"
-                onClick={() => setUploadOpen((v) => !v)}
-              >
-                <Plus size={13} /> Upload
-              </button>
-
-              <button
-                type="button"
-                className="onl-pill-btn"
-                onClick={handleAuthClick}
-                title="Sign Out"
-              >
-                <LogOut size={13} />
-              </button>
-            </>
-          ) : (
-            <button type="button" className="onl-pill-btn primary" onClick={handleAuthClick}>
-              <LogIn size={13} /> Sign In
-            </button>
-          )}
-
-          <button type="button" className="layer-close-btn" onClick={onClose}>
-            <X size={15} />
+        <div className="onl-right">
+          <button
+            type="button"
+            className="onl-plus-btn"
+            onClick={handlePlusClick}
+            title="Upload"
+          >
+            <Plus size={18} />
           </button>
+
+          <div className="onl-profile-wrap" ref={profileWrapRef}>
+            <button
+              type="button"
+              className={`onl-profile-btn ${user ? 'online' : ''}`}
+              onClick={() => setMenuOpen((v) => !v)}
+              title="Account"
+            >
+              {user?.photo ? (
+                <img src={user.photo} alt="" referrerPolicy="no-referrer" />
+              ) : user ? (
+                <span style={{ fontSize: 13, fontWeight: 800 }}>{(user.name || 'U')[0]}</span>
+              ) : (
+                <User size={16} />
+              )}
+            </button>
+
+            {menuOpen && (
+              <div className="onl-dropdown">
+                <div className="onl-drop-user">
+                  {user?.photo ? (
+                    <img src={user.photo} alt="" className="onl-avatar" referrerPolicy="no-referrer" />
+                  ) : (
+                    <span className="onl-avatar">{user ? (user.name || 'U')[0] : 'G'}</span>
+                  )}
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="onl-drop-name">{user ? user.name : 'Guest User'}</div>
+                    <div className="onl-drop-email">
+                      {user ? user.email : 'Sign in to upload & like'}
+                    </div>
+                  </div>
+                </div>
+
+                {user && (
+                  <button
+                    type="button"
+                    className={`onl-drop-item ${onlyMine ? 'active' : ''}`}
+                    onClick={() => {
+                      setOnlyMine((v) => !v);
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Check size={14} style={{ opacity: onlyMine ? 1 : 0.35 }} />
+                    <span>My Uploads</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="onl-drop-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    loadList(true);
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  <span>Refresh</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`onl-drop-item ${user ? 'danger' : 'active'}`}
+                  onClick={handleAuthClick}
+                >
+                  {user ? <LogOut size={14} /> : <LogIn size={14} />}
+                  <span>{user ? 'Sign Out' : 'Sign In with Google'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -477,17 +568,25 @@ export default function CommunityModal({
           </div>
         )}
 
-        {configured && loading && (
-          <div className="onl-empty">Loading community assets...</div>
+        {configured && loading && filteredItems.length === 0 && (
+          <div className="onl-grid">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="onl-skel-card">
+                <div className="onl-skel-box"><div className="theme-shimmer" /></div>
+                <div className="onl-skel-line" style={{ width: '75%' }}><div className="theme-shimmer" /></div>
+                <div className="onl-skel-line" style={{ width: '50%' }}><div className="theme-shimmer" /></div>
+              </div>
+            ))}
+          </div>
         )}
 
-        {configured && !loading && items.length === 0 && (
+        {configured && !loading && filteredItems.length === 0 && (
           <div className="onl-empty">No items in this category yet.</div>
         )}
 
-        {configured && !loading && items.length > 0 && (
+        {configured && filteredItems.length > 0 && (
           <div className="onl-grid">
-            {items.map((item) => {
+            {filteredItems.map((item) => {
               const isLiked = Boolean(user && Array.isArray(item.likedBy) && item.likedBy.includes(user.uid));
               const isOwner = Boolean(user && user.uid === item.authorUid);
               const thumb = item.thumbData || item.previewUrl;
@@ -506,6 +605,7 @@ export default function CommunityModal({
                   )}
 
                   <div className="onl-preview cp-checker">
+                    <span className="onl-cat-badge">{item.category}</span>
                     {item.category === 'shape' && item.customShape ? (
                       <div style={{ width: '62%', height: '62%' }}>
                         {renderShapeSVG('custom', item.color || '#fda4af', 0.95, null, 0, item.customShape, `cm_${item.id}`)}

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, X } from 'lucide-react';
+import { Check, Plus, X } from 'lucide-react';
 
 const STORAGE_KEY = 'adnans_user_text_styles_v1';
 
@@ -45,7 +45,7 @@ const STYLE_KEYS = Object.keys(RESET_BASE);
 const DEFAULT_PRESETS = [
   {
     id: 'clean',
-    label: 'ক্লিন',
+    label: 'Clean',
     style: {
       colorMode: 'solid',
       color: '#f8fafc',
@@ -58,7 +58,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'golden-3d',
-    label: 'গোল্ডেন 3D',
+    label: 'Gold 3D',
     style: {
       colorMode: 'gradient',
       gradColor1: '#fef08a',
@@ -75,7 +75,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'neon-cyan',
-    label: 'নিয়ন',
+    label: 'Neon',
     style: {
       colorMode: 'solid',
       color: '#e0f2fe',
@@ -91,7 +91,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'rose-pink',
-    label: 'রোমান্টিক',
+    label: 'Rose',
     style: {
       colorMode: 'gradient',
       gradColor1: '#fda4af',
@@ -105,7 +105,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'poster-bold',
-    label: 'পোস্টার',
+    label: 'Poster',
     style: {
       colorMode: 'solid',
       color: '#fde047',
@@ -121,7 +121,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'silver-emboss',
-    label: 'এমবোস',
+    label: 'Emboss',
     style: {
       colorMode: 'gradient',
       gradColor1: '#f8fafc',
@@ -137,7 +137,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'caption-box',
-    label: 'ক্যাপশন',
+    label: 'Caption',
     style: {
       colorMode: 'solid',
       color: '#f8fafc',
@@ -150,7 +150,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'fire-3d',
-    label: 'ফায়ার 3D',
+    label: 'Fire 3D',
     style: {
       colorMode: 'gradient',
       gradColor1: '#fde047',
@@ -170,7 +170,7 @@ const DEFAULT_PRESETS = [
   },
   {
     id: 'mirror-ice',
-    label: 'রিফ্লেকশন',
+    label: 'Mirror',
     style: {
       colorMode: 'gradient',
       gradColor1: '#ffffff',
@@ -241,15 +241,15 @@ function getPreviewCss(st) {
 export default function TextStylePresets({ layer, updateLayer, onRequestDelete }) {
   const [tab, setTab] = useState('default');
   const [userStyles, setUserStyles] = useState(() => loadSavedStyles());
+  const [savingOpen, setSavingOpen] = useState(false);
+  const [draftName, setDraftName] = useState('');
 
   const applyPreset = (styleObj) => {
     updateLayer(layer.id, { ...RESET_BASE, ...styleObj });
   };
 
-  const handleSaveCurrentStyle = () => {
-    const rawName = window.prompt('নতুন স্টাইলের নাম লিখুন:', `স্টাইল ${userStyles.length + 1}`);
-    if (!rawName) return;
-
+  const handleConfirmSave = () => {
+    const clean = draftName.trim() || `Style ${userStyles.length + 1}`;
     const picked = {};
     STYLE_KEYS.forEach((k) => {
       if (k !== 'textureSrc' && layer[k] !== undefined) {
@@ -259,7 +259,7 @@ export default function TextStylePresets({ layer, updateLayer, onRequestDelete }
 
     const newItem = {
       id: `us-${Date.now()}`,
-      label: rawName.trim().slice(0, 14),
+      label: clean.slice(0, 14),
       style: picked
     };
 
@@ -268,6 +268,8 @@ export default function TextStylePresets({ layer, updateLayer, onRequestDelete }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {}
+    setSavingOpen(false);
+    setDraftName('');
     setTab('user');
   };
 
@@ -281,7 +283,7 @@ export default function TextStylePresets({ layer, updateLayer, onRequestDelete }
       } catch {}
     };
     if (onRequestDelete) {
-      onRequestDelete(`"${item.label}" স্টাইলটি কি ডিলিট করতে চান?`, run);
+      onRequestDelete(`Delete "${item.label}" style?`, run);
     } else {
       run();
     }
@@ -294,21 +296,56 @@ export default function TextStylePresets({ layer, updateLayer, onRequestDelete }
       <div className="px-mini-grid" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
         <div style={{ display: 'flex', gap: 5 }}>
           <button className={`px-toggle-pill ${tab === 'default' ? 'on' : ''}`} onClick={() => setTab('default')}>
-            ডিফল্ট ({DEFAULT_PRESETS.length})
+            Default ({DEFAULT_PRESETS.length})
           </button>
           <button className={`px-toggle-pill ${tab === 'user' ? 'on' : ''}`} onClick={() => setTab('user')}>
-            আমার ({userStyles.length})
+            Mine ({userStyles.length})
           </button>
         </div>
 
         <button
           className="chip-btn"
           style={{ padding: '3px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 4 }}
-          onClick={handleSaveCurrentStyle}
+          onClick={() => {
+            setDraftName(`Style ${userStyles.length + 1}`);
+            setSavingOpen((v) => !v);
+          }}
         >
-          <Plus size={12} /> বর্তমান সেভ
+          <Plus size={12} /> Save Current
         </button>
       </div>
+
+      {savingOpen && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+          <input
+            type="text"
+            autoFocus
+            value={draftName}
+            onChange={(e) => setDraftName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleConfirmSave();
+              if (e.key === 'Escape') setSavingOpen(false);
+            }}
+            placeholder="Style name..."
+            style={{
+              flex: 1,
+              background: '#0f172a',
+              border: '1px solid #38bdf8',
+              borderRadius: 8,
+              color: '#f8fafc',
+              fontSize: 11,
+              padding: '4px 8px',
+              outline: 'none'
+            }}
+          />
+          <button className="chip-btn active" style={{ padding: '4px 9px', fontSize: 11, display: 'flex', alignItems: 'center', gap: 3 }} onClick={handleConfirmSave}>
+            <Check size={12} /> Save
+          </button>
+          <button className="chip-btn" style={{ padding: '4px 7px' }} onClick={() => setSavingOpen(false)}>
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       <div className="scroll-row" style={{ paddingTop: 4 }}>
         {list.map((item) => (
@@ -335,20 +372,20 @@ export default function TextStylePresets({ layer, updateLayer, onRequestDelete }
             {tab === 'user' && (
               <button
                 className="asset-del-btn"
-                title="ডিলিট"
+                title="Delete"
                 onClick={(e) => handleDeleteUserStyle(e, item)}
               >
                 <X size={10} />
               </button>
             )}
-            <span style={getPreviewCss(item.style)}>বাংলা</span>
+            <span style={getPreviewCss(item.style)}>Aa</span>
             <span style={{ fontSize: 9, color: '#94a3b8', whiteSpace: 'nowrap' }}>{item.label}</span>
           </div>
         ))}
 
         {tab === 'user' && userStyles.length === 0 && (
           <div style={{ fontSize: 11, color: '#64748b', padding: '14px 4px' }}>
-            পছন্দমতো লেখা সাজিয়ে "+ বর্তমান সেভ" চাপলে এখানে জমা থাকবে।
+            Tap "+ Save Current" to store your text style here.
           </div>
         )}
       </div>

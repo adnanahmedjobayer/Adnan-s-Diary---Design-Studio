@@ -12,44 +12,8 @@ import { showToast } from '../../utils/mediaCache';
 import ShapeStylePresets from './ShapeStylePresets';
 import ShapeToolsEditor from './ShapeToolsEditor';
 
-export const USEFUL_SHAPES = [
-  { id: 'rect-solid', label: 'Box' },
-  { id: 'circle-solid', label: 'Circle' },
-  { id: 'triangle-solid', label: 'Triangle' },
-  { id: 'soft-blob', label: 'Blob' },
-  { id: 'brush-stroke', label: 'Brush' },
-  { id: 'tape-strip', label: 'Tape' },
-  { id: 'polaroid-frame', label: 'Polaroid' },
-  { id: 'speech-bubble', label: 'Bubble' },
-  { id: 'bookmark-ribbon', label: 'Bookmark' },
-  { id: 'star-burst', label: 'Burst' },
-  { id: 'islamic-arch', label: 'Mihrab' },
-  { id: 'floral-corner', label: 'Floral' },
-  { id: 'butterfly', label: 'Butterfly' },
-  { id: 'sun-rays', label: 'Sunburst' },
-  { id: 'arrow-right', label: 'Arrow' },
-  { id: 'sparkle-duo', label: 'Glow' },
-  { id: 'divider-flower', label: 'Divider' },
-  { id: 'quote-frame', label: 'Frame' },
-  { id: 'corner-bracket', label: 'Corner' },
-  { id: 'glass-card', label: 'Glass Card' },
-  { id: 'heart-outline', label: 'Heart Line' },
-  { id: 'heart-solid', label: 'Heart' },
-  { id: 'broken-heart', label: 'Broken Heart' },
-  { id: 'crescent-moon', label: 'Moon' },
-  { id: 'sparkle-stars', label: 'Sparkle' },
-  { id: 'ribbon-banner', label: 'Ribbon' },
-  { id: 'circle-ring', label: 'Ring' },
-  { id: 'diamond-frame', label: 'Diamond' },
-  { id: 'leaf-branch', label: 'Leaf' },
-  { id: 'quote-marks', label: 'Quotes' },
-  { id: 'arch-window', label: 'Arch' },
-  { id: 'underline-wave', label: 'Wave' },
-  { id: 'hexagon-badge', label: 'Hexagon' },
-  { id: 'cloud-mist', label: 'Cloud' },
-  { id: 'pill-tag', label: 'Pill' },
-  { id: 'crown-minimal', label: 'Crown' }
-];
+import { USEFUL_SHAPES } from '../../shapes/shapeCatalog';
+export { USEFUL_SHAPES };
 
 const SHAPE_NAV_ITEMS = [
   { id: 'presets', label: 'Styles', icon: Wand2 },
@@ -65,6 +29,9 @@ const SHAPE_NAV_ITEMS = [
   { id: 'size', label: 'Size', icon: Maximize2 },
   { id: 'crop', label: 'Crop', icon: Crop, instant: true },
   { id: 'color', label: 'Color', icon: Palette },
+  { id: 'mask-fill', label: 'Mask Photo', icon: ImagePlus },
+  { id: 'blend', label: 'Blend', icon: Sparkles },
+  { id: 'glow', label: 'Glow', icon: Sun },
   { id: 'mood', label: 'Mood', icon: Sparkles },
   { id: 'erase-color', label: 'Erase Color', icon: Eraser },
   { id: 'eraser-brush', label: 'Eraser', icon: Brush, instant: true },
@@ -180,7 +147,9 @@ export default function ShapePanel({
         !(item.id === 'radius' && isShape) &&
         !(item.id === 'mood' && isShape) &&
         !(item.id === 'erase-color' && isShape) &&
-        !(item.id === 'eraser-brush' && isShape)
+        !(item.id === 'eraser-brush' && isShape) &&
+        !(item.id === 'mask-fill' && !isShape) &&
+        !(item.id === 'glow' && !isShape)
     );
 
     return (

@@ -55,7 +55,7 @@ function estimateBgLuminance(bgConfig) {
   }
 
   if (bgConfig.useImage) {
-    const br = (bgConfig.brightness ?? 85) / 100;
+    const br = (bgConfig.brightness ?? 100) / 100;
     const op = bgConfig.imageOpacity ?? 0.65;
     const imgLum = Math.min(1, 0.42 * br);
     baseLum = baseLum * (1 - op) + imgLum * op;
@@ -85,7 +85,6 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
   const visibleLayers = layers.filter((l) => l.visible !== false);
   const bgLum = estimateBgLuminance(bgConfig);
 
-  // ১. কনট্রাস্ট ও পঠনযোগ্যতা চেক
   if (bgLum !== null) {
     const isDarkBg = bgLum < 0.45;
     const lowContrastIds = [];
@@ -113,9 +112,9 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
       issues.push({
         id: 'fix-contrast',
         severity: 'high',
-        title: 'লেখার কনট্রাস্ট কম দেখাচ্ছে',
-        desc: `${lowContrastIds.length}টি লেখা ব্যাকগ্রাউন্ডের সাথে মিশে যাচ্ছে। এক ট্যাপে স্পষ্ট রঙ ও হালকা শ্যাডো দিন।`,
-        fixLabel: 'স্পষ্ট করুন',
+        title: 'Low text contrast',
+        desc: `${lowContrastIds.length} text layer blends into background.`,
+        fixLabel: 'Fix Contrast',
         apply: (curLayers) =>
           curLayers.map((l) =>
             lowContrastIds.includes(l.id)
@@ -135,7 +134,6 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
     }
   }
 
-  // ২. সেফ মার্জিন চেক (কিনারায় কেটে যাওয়ার ঝুঁকি)
   const edgeIds = [];
   for (const l of visibleLayers) {
     if (l.locked) continue;
@@ -147,9 +145,9 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
     issues.push({
       id: 'fix-safe-zone',
       severity: 'medium',
-      title: 'কিনারার খুব কাছে লেয়ার আছে',
-      desc: `${edgeIds.length}টি লেয়ার সেফ-জোনের বাইরে থাকায় সেভ বা শেয়ারে কেটে যেতে পারে।`,
-      fixLabel: 'সেফ-জোনে আনুন',
+      title: 'Layer near canvas edge',
+      desc: `${edgeIds.length} layer may clip on export.`,
+      fixLabel: 'Move Inside',
       apply: (curLayers) =>
         curLayers.map((l) =>
           edgeIds.includes(l.id)
@@ -163,7 +161,6 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
     });
   }
 
-  // ৩. সামান্য বাঁকা বা প্রায়-সেন্টার্ড লেয়ার অ্যালাইনমেন্ট চেক
   const nearCenterIds = [];
   for (const l of visibleLayers) {
     if (l.locked) continue;
@@ -176,15 +173,14 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
     issues.push({
       id: 'fix-center-align',
       severity: 'medium',
-      title: 'অ্যালাইনমেন্ট সামান্য সরে আছে',
-      desc: `${nearCenterIds.length}টি লেয়ার মাঝখান থেকে সামান্য সরে আছে। সেন্টার করলে প্রফেশনাল দেখাবে।`,
-      fixLabel: 'মাঝে আনুন',
+      title: 'Slight center offset',
+      desc: `${nearCenterIds.length} layer is slightly off-center.`,
+      fixLabel: 'Center',
       apply: (curLayers) =>
         curLayers.map((l) => (nearCenterIds.includes(l.id) ? { ...l, x: 50 } : l))
     });
   }
 
-  // ৪. একাধিক টেক্সটের সাইজ হায়ারার্কি চেক
   const textLayers = visibleLayers.filter((l) => l.type === 'text' && !l.locked);
   if (textLayers.length >= 2) {
     const sizes = textLayers.map((l) => l.fontSize || 22);
@@ -196,9 +192,9 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
       issues.push({
         id: 'fix-hierarchy',
         severity: 'low',
-        title: 'হেডিং ও সাবটাইটেল সাইজ প্রায় এক',
-        desc: 'মূল লেখাটি একটু বড় এবং দ্বিতীয়টি কিছুটা ছোট হলে ডিজাইনে সুন্দর ব্যালেন্স তৈরি হয়।',
-        fixLabel: 'ব্যালেন্স করুন',
+        title: 'Similar text sizes',
+        desc: 'Contrasting headline and subtext sizes improves balance.',
+        fixLabel: 'Balance',
         apply: (curLayers) =>
           curLayers.map((l) => {
             if (l.id === primaryId) {
@@ -213,14 +209,13 @@ export function analyzeDesign({ bgConfig, layers = [] }) {
     }
   }
 
-  // স্কোর হিসাব
   let penalty = 0;
   for (const iss of issues) {
     penalty += iss.severity === 'high' ? 22 : iss.severity === 'medium' ? 12 : 7;
   }
   const score = Math.max(35, 100 - penalty);
   const gradeLabel =
-    score >= 92 ? 'একদম প্রফেশনাল' : score >= 75 ? 'ভালো ডিজাইন' : 'আরও সুন্দর করা যাবে';
+    score >= 92 ? 'Pro Balance' : score >= 75 ? 'Good Design' : 'Needs Polish';
 
   return {
     score,

@@ -1,6 +1,7 @@
-import { analyzeCanvasVision } from './visionAnalyzer.js';
-import { getFontDnaCatalog, pickBestMatchingFont } from './fontVisionAnalyzer.js';
+import { analyzeCanvasVision } from './visionAnalyzer';
+import { getFontDnaCatalog, pickBestMatchingFont } from './fontVisionAnalyzer';
 import {
+  applyOwnerDatasetFromRemote,
   extractFeatureVectorForDesign,
   generateExploratoryPrediction,
   getCriticStats,
@@ -8,29 +9,47 @@ import {
   predictDesignWithNN,
   rejectDesignForCritic,
   trainNeuralWithCurrentDesign
-} from './neuralEngine.js';
+} from './neuralEngine';
 import {
   exportUserTasteJson,
   getUserTasteStats,
   recordUserTasteFeedback,
   resetUserTasteProfile
-} from './userTasteEngine.js';
-import { applyNeuralDesignToLayers, buildNeuralBgPatch } from './layoutEngine.js';
+} from './userTasteEngine';
+import { applyNeuralDesignToLayers, buildNeuralBgPatch } from './layoutEngine';
+import { loadOwnerDbFromFirebase } from './firebaseAiSync';
+import { isFirebaseReady } from '../online/firebaseConfig';
+import { analyzeDesign } from '../utils/designCoach';
+
+let triedRemoteSync = false;
+
+async function syncOwnerModelIfNeeded() {
+  if (triedRemoteSync || hasTrainedModelData() || !isFirebaseReady()) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  triedRemoteSync = true;
+  try {
+    const remoteData = await loadOwnerDbFromFirebase();
+    if (remoteData) {
+      await applyOwnerDatasetFromRemote(remoteData);
+    }
+  } catch {}
+}
 
 export async function runAiDesignCoach({
   bgConfig,
   layers = [],
   canvasSize = { width: 1080, height: 1080 }
 }) {
+  await syncOwnerModelIfNeeded();
+
   const [vision, fontDnaMap] = await Promise.all([
-    analyzeCanvasVision(bgConfig, canvasSize),
+    analyzeCanvasVision(bgConfig, canvasSize, layers),
     getFontDnaCatalog()
   ]);
 
   const isTrained = hasTrainedModelData();
-  const nnPrediction = isTrained
-    ? await predictDesignWithNN({ vision, layers, includeUserTaste: true })
-    : null;
+  const nnPrediction = await predictDesignWithNN({ vision, layers, includeUserTaste: true });
+  const health = analyzeDesign({ bgConfig, layers });
 
   const unlockedTexts = layers.filter(
     (l) => l.visible !== false && !l.locked && l.type === 'text'
@@ -46,15 +65,16 @@ export async function runAiDesignCoach({
 
   return {
     bgSummary: vision.transparent
-      ? 'ট্রান্সপারেন্ট ক্যানভাস'
+      ? 'Transparent Canvas'
       : vision.isDark
-      ? 'গাঢ় ব্যাকগ্রাউন্ড'
-      : 'উজ্জ্বল ব্যাকগ্রাউন্ড',
-    genreLabel: unlockedTexts.length >= 2 ? 'হেডলাইন + সাবটেক্সট' : 'একক টেক্সট',
+      ? 'Dark Backdrop'
+      : 'Light Backdrop',
+    genreLabel: unlockedTexts.length >= 2 ? 'Headline + Subtext' : 'Single Text',
     zoneLabel: nnPrediction
       ? `(${Math.round(nnPrediction.headX)}%, ${Math.round(nnPrediction.headY)}%)`
-      : 'ট্রেইনিংয়ের অপেক্ষায়',
+      : 'Ready',
     palette: vision.palette || [],
+    health,
     criticStats: getCriticStats(),
     userTasteStats: getUserTasteStats(),
     hasUnlockedText: unlockedTexts.length > 0,
@@ -64,13 +84,15 @@ export async function runAiDesignCoach({
     nnContext: { vision, bgConfig },
     nnPrediction,
     nextBg: buildNeuralBgPatch(bgConfig, nnPrediction),
-    applyNeuralDesign: (curLayers, variantIndex = 0) =>
+    applyNeuralDesign: (curLayers, variantIndex = 0, mode = 'all', addAccents = false) =>
       applyNeuralDesignToLayers({
         curLayers,
         vision,
         nnPrediction,
         fontDnaMap,
-        variantIndex
+        variantIndex,
+        mode,
+        addAccents
       })
   };
 }
@@ -81,15 +103,18 @@ export async function generateAiReviewCandidate({
   canvasSize = { width: 1080, height: 1080 },
   rejectedVectors = [],
   includeUserTaste = true,
-  explore = true
+  explore = true,
+  addAccents = false
 }) {
+  await syncOwnerModelIfNeeded();
+
   const [vision, fontDnaMap] = await Promise.all([
-    analyzeCanvasVision(bgConfig, canvasSize),
+    analyzeCanvasVision(bgConfig, canvasSize, layers),
     getFontDnaCatalog()
   ]);
 
   let pred = null;
-  if (!explore && hasTrainedModelData()) {
+  if (!explore) {
     pred = await predictDesignWithNN({ vision, layers, includeUserTaste });
   }
   if (!pred) {
@@ -106,7 +131,9 @@ export async function generateAiReviewCandidate({
     vision,
     nnPrediction: pred,
     fontDnaMap,
-    variantIndex: 0
+    variantIndex: 0,
+    mode: 'all',
+    addAccents
   });
 
   const nextBg = buildNeuralBgPatch(bgConfig, pred);
@@ -123,7 +150,7 @@ export async function approveAndTrainReviewDesign({
   layers = [],
   canvasSize = { width: 1080, height: 1080 }
 }) {
-  const vision = await analyzeCanvasVision(bgConfig, canvasSize);
+  const vision = await analyzeCanvasVision(bgConfig, canvasSize, layers);
   return trainNeuralWithCurrentDesign({ vision, layers, bgConfig });
 }
 
@@ -133,7 +160,7 @@ export async function rejectAndTrainReviewDesign({
   canvasSize = { width: 1080, height: 1080 },
   rawVector
 }) {
-  const vision = await analyzeCanvasVision(bgConfig, canvasSize);
+  const vision = await analyzeCanvasVision(bgConfig, canvasSize, layers);
   return rejectDesignForCritic({ vision, layers, rawVector });
 }
 
@@ -144,7 +171,7 @@ export async function recordUserDesignFeedback({
   rawVector,
   liked
 }) {
-  const vision = await analyzeCanvasVision(bgConfig, canvasSize);
+  const vision = await analyzeCanvasVision(bgConfig, canvasSize, layers);
   const xVec = await extractFeatureVectorForDesign({ vision, layers });
   return recordUserTasteFeedback({ xVec, rawVector, liked });
 }

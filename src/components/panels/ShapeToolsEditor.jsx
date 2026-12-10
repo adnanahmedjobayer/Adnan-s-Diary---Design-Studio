@@ -4,7 +4,8 @@ import {
   FlipHorizontal, FlipVertical, Pipette, X
 } from 'lucide-react';
 import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../../utils/moodFilters';
-import { showToast } from '../../utils/mediaCache';
+import { dataUrlToBlobUrl, showToast } from '../../utils/mediaCache';
+import { SHAPE_BLEND_MODES } from '../../shapes/shapeCatalog';
 import StepperSlider from './StepperSlider';
 import ColorPickerStrip from '../../color/ColorPickerStrip';
 
@@ -185,6 +186,83 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
       setPickModal(false);
     }
   };
+
+  if (tool === 'mask-fill') {
+    const handleMaskPhoto = (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => patch({ maskImageSrc: dataUrlToBlobUrl(r.result), maskZoom: 1, maskX: 0, maskY: 0 });
+      r.readAsDataURL(f);
+      e.target.value = '';
+    };
+    return (
+      <div className="px-editor-body">
+        <div className="px-mini-grid" style={{ marginBottom: 4 }}>
+          <label className="chip-btn active" style={{ fontSize: 11 }}>
+            {layer.maskImageSrc ? 'Change Photo' : 'Pick Photo'}
+            <input type="file" accept="image/*" hidden onChange={handleMaskPhoto} />
+          </label>
+          {layer.maskImageSrc && (
+            <button className="chip-btn" style={{ color: '#fda4af', fontSize: 11 }} onClick={() => patch({ maskImageSrc: null })}>
+              Remove
+            </button>
+          )}
+        </div>
+        {layer.maskImageSrc && (
+          <>
+            <StepperSlider label="Zoom" value={Math.round((layer.maskZoom ?? 1) * 100)} min={60} max={280} unit="%" onChange={(v) => patch({ maskZoom: v / 100 })} />
+            <StepperSlider label="Pan X" value={layer.maskX ?? 0} min={-50} max={50} onChange={(v) => patch({ maskX: v })} />
+            <StepperSlider label="Pan Y" value={layer.maskY ?? 0} min={-50} max={50} onChange={(v) => patch({ maskY: v })} />
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (tool === 'blend') {
+    const curBlend = layer.blendMode || 'normal';
+    return (
+      <div className="px-editor-body">
+        <div className="scroll-row">
+          {SHAPE_BLEND_MODES.map((m) => (
+            <button
+              key={m.id}
+              className={`chip-btn ${curBlend === m.id ? 'active' : ''}`}
+              onClick={() => patch({ blendMode: m.id })}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (tool === 'glow') {
+    return (
+      <div className="px-editor-body">
+        <div className="px-mini-grid" style={{ marginBottom: 4 }}>
+          <button
+            className={`px-toggle-pill ${layer.glowEnabled ? 'on' : ''}`}
+            onClick={() => patch({ glowEnabled: !layer.glowEnabled, glowColor: layer.glowColor || '#38bdf8' })}
+          >
+            {layer.glowEnabled ? 'Glow On' : 'Glow Off'}
+          </button>
+        </div>
+        {layer.glowEnabled && (
+          <>
+            <ColorPickerStrip
+              allowGradient={false}
+              solidValue={layer.glowColor || '#38bdf8'}
+              onSelectSolid={(hex) => patch({ glowColor: hex })}
+            />
+            <StepperSlider label="Blur" value={layer.glowBlur ?? 14} min={4} max={36} unit="px" onChange={(v) => patch({ glowBlur: v })} />
+          </>
+        )}
+      </div>
+    );
+  }
 
   if (tool === 'mood') {
     const mood = layer.moodFilter || DEFAULT_MOOD_FILTER;

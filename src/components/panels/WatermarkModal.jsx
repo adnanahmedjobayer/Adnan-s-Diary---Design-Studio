@@ -2,17 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { X, Type, Image as ImageIcon, Upload, Sparkles, Check, Stamp } from 'lucide-react';
 import { getLibraryFonts } from '../../library/fonts/loadFonts';
 import { getUserAssets } from '../../utils/userLibrary';
+import { showToast } from '../../utils/mediaCache';
 import StepperSlider from './StepperSlider';
 import ColorPickerStrip from '../../color/ColorPickerStrip';
 
 const POSITIONS = [
-  { id: 'bottom-right', label: 'নিচে ডানে' },
-  { id: 'bottom-center', label: 'নিচে মাঝে' },
-  { id: 'bottom-left', label: 'নিচে বামে' },
-  { id: 'center', label: 'মাঝখানে' },
-  { id: 'top-right', label: 'উপরে ডানে' },
-  { id: 'top-left', label: 'উপরে বামে' },
-  { id: 'tile', label: 'Tiled (সবখানে)' }
+  { id: 'bottom-right', label: 'Bottom Right' },
+  { id: 'bottom-center', label: 'Bottom Center' },
+  { id: 'bottom-left', label: 'Bottom Left' },
+  { id: 'center', label: 'Center' },
+  { id: 'top-right', label: 'Top Right' },
+  { id: 'top-left', label: 'Top Left' },
+  { id: 'tile', label: 'Tiled' }
 ];
 
 export default function WatermarkModal({
@@ -55,12 +56,12 @@ export default function WatermarkModal({
     try {
       const pngUrl = await onCaptureCanvasDesign();
       if (!pngUrl) {
-        alert('ক্যানভাসে কোনো দৃশ্যমান ডিজাইন পাওয়া যায়নি!');
+        showToast('No visible design found on canvas', 'info');
         return;
       }
       patch({ mode: 'image', imageSrc: pngUrl, enabled: true });
     } catch {
-      alert('ক্যানভাস থেকে ওয়াটারমার্ক তৈরি করা যায়নি');
+      showToast('Failed to capture canvas watermark', 'error');
     } finally {
       setCapturing(false);
     }
@@ -69,11 +70,11 @@ export default function WatermarkModal({
   const handleSaveClick = () => {
     if (draft.enabled) {
       if (draft.mode === 'text' && !(draft.text || '').trim()) {
-        alert('অনুগ্রহ করে ওয়াটারমার্কের টেক্সট লিখুন');
+        showToast('Enter watermark text', 'error');
         return;
       }
       if (draft.mode === 'image' && !draft.imageSrc) {
-        alert('অনুগ্রহ করে একটি লোগো আপলোড করুন অথবা ক্যানভাস থেকে তৈরি করুন');
+        showToast('Upload a logo or capture from canvas', 'error');
         return;
       }
     }
@@ -110,7 +111,7 @@ export default function WatermarkModal({
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <span style={{ fontSize: 14, fontWeight: 800, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Stamp size={16} color="#38bdf8" /> গ্লোবাল ওয়াটারমার্ক
+            <Stamp size={16} color="#38bdf8" /> Global Watermark
           </span>
           <button className="layer-close-btn" onClick={onClose}><X size={15} /></button>
         </div>
@@ -128,13 +129,13 @@ export default function WatermarkModal({
           }}
         >
           <span style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0' }}>
-            সব প্রজেক্টে অটো-অ্যাপ্লাই
+            Auto-apply on all exports
           </span>
           <button
             className={`px-toggle-pill ${draft.enabled ? 'on' : ''}`}
             onClick={() => patch({ enabled: !draft.enabled })}
           >
-            {draft.enabled ? 'চালু আছে' : 'বন্ধ আছে'}
+            {draft.enabled ? 'Enabled' : 'Disabled'}
           </button>
         </div>
 
@@ -231,14 +232,14 @@ export default function WatermarkModal({
             style={{ flex: 1, justifyContent: 'center' }}
             onClick={() => patch({ mode: 'text', enabled: true })}
           >
-            <Type size={13} /> টেক্সট
+            <Type size={13} /> Text
           </button>
           <button
             className={`px-toggle-pill ${draft.mode === 'image' ? 'on' : ''}`}
             style={{ flex: 1, justifyContent: 'center' }}
             onClick={() => patch({ mode: 'image', enabled: true })}
           >
-            <ImageIcon size={13} /> লোগো / ডিজাইন
+            <ImageIcon size={13} /> Logo / Design
           </button>
         </div>
 
@@ -250,7 +251,7 @@ export default function WatermarkModal({
               style={{ marginTop: 0, marginBottom: 8, padding: '8px 10px', fontSize: 13 }}
               value={draft.text || ''}
               onChange={(e) => patch({ text: e.target.value, enabled: true })}
-              placeholder="ওয়াটারমার্ক টেক্সট লিখুন..."
+              placeholder="Watermark text..."
             />
 
             <div className="scroll-row" style={{ marginBottom: 6 }}>
@@ -286,7 +287,7 @@ export default function WatermarkModal({
                 className="chip-btn active"
                 style={{ flex: 1, justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 5, fontSize: 11 }}
               >
-                <Upload size={13} /> গ্যালারি লোগো
+                <Upload size={13} /> Upload Logo
                 <input type="file" accept="image/*" hidden onChange={handleUploadLogo} />
               </label>
 
@@ -296,7 +297,7 @@ export default function WatermarkModal({
                 disabled={capturing}
                 onClick={handleFromCanvas}
               >
-                <Sparkles size={13} /> {capturing ? 'তৈরি হচ্ছে...' : 'ক্যানভাস থেকে'}
+                <Sparkles size={13} /> {capturing ? 'Capturing...' : 'From Canvas'}
               </button>
             </div>
 
@@ -305,20 +306,20 @@ export default function WatermarkModal({
                 <div className="canvas-transparent-bg" style={{ padding: 4, borderRadius: 6 }}>
                   <img src={draft.imageSrc} alt="Logo" style={{ width: 38, height: 38, objectFit: 'contain', display: 'block' }} />
                 </div>
-                <span style={{ fontSize: 11, color: '#94a3b8', flex: 1 }}>লোগো সেট করা হয়েছে</span>
+                <span style={{ fontSize: 11, color: '#94a3b8', flex: 1 }}>Logo ready</span>
                 <button
                   className="chip-btn"
                   style={{ padding: '3px 8px', fontSize: 10, color: '#fda4af' }}
                   onClick={() => patch({ imageSrc: null })}
                 >
-                  মুছুন
+                  Remove
                 </button>
               </div>
             )}
           </div>
         )}
 
-        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>অবস্থান (Position)</div>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>Position</div>
         <div className="scroll-row" style={{ marginBottom: 6 }}>
           {POSITIONS.map((p) => (
             <button
@@ -333,7 +334,7 @@ export default function WatermarkModal({
         </div>
 
         <StepperSlider
-          label="সাইজ"
+          label="Size"
           value={draft.size ?? 22}
           min={8}
           max={60}
@@ -341,7 +342,7 @@ export default function WatermarkModal({
           onChange={(v) => patch({ size: v })}
         />
         <StepperSlider
-          label="স্বচ্ছতা"
+          label="Opacity"
           value={draft.opacity ?? 45}
           min={10}
           max={100}
@@ -350,7 +351,7 @@ export default function WatermarkModal({
         />
         {draft.position !== 'tile' && (
           <StepperSlider
-            label="কিনারা থেকে"
+            label="Margin"
             value={draft.margin ?? 4}
             min={1}
             max={15}
@@ -360,13 +361,13 @@ export default function WatermarkModal({
         )}
 
         <div className="modal-actions" style={{ marginTop: 12 }}>
-          <button className="btn-secondary" onClick={onClose}>বাতিল</button>
+          <button className="btn-secondary" onClick={onClose}>Cancel</button>
           <button
             className="btn-primary"
             style={{ background: '#0284c7', display: 'flex', alignItems: 'center', gap: 5 }}
             onClick={handleSaveClick}
           >
-            <Check size={14} /> সেভ করুন
+            <Check size={14} /> Save
           </button>
         </div>
       </div>

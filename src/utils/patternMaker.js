@@ -1,13 +1,13 @@
 export const PATTERN_LIST = [
-  { id: 'none', label: 'বন্ধ' },
-  { id: 'diary', label: 'ডায়েরি পেজ' },
-  { id: 'ruled', label: 'রুলড লাইন' },
-  { id: 'graph', label: 'গ্রাফ পেপার' },
-  { id: 'dots', label: 'ডট বুলেট' },
-  { id: 'checker', label: 'চেকার' },
-  { id: 'diagonal', label: 'ডায়াগোনাল' },
-  { id: 'islamic', label: 'ইসলামিক গ্রিড' },
-  { id: 'grain', label: 'ফিল্ম গ্রেন' }
+  { id: 'none', label: 'None' },
+  { id: 'diary', label: 'Diary Page' },
+  { id: 'ruled', label: 'Ruled' },
+  { id: 'graph', label: 'Graph Grid' },
+  { id: 'dots', label: 'Dot Grid' },
+  { id: 'checker', label: 'Checker' },
+  { id: 'diagonal', label: 'Diagonal' },
+  { id: 'islamic', label: 'Geometric' },
+  { id: 'grain', label: 'Film Grain' }
 ];
 
 export const DEFAULT_PATTERN = {
@@ -135,7 +135,7 @@ function getCachedTile(pat) {
     const n = big - m;
     const o = big * 0.06;
 
-    // ডায়মন্ড + ৮-কোণা জালি
+    
     ctx.beginPath();
     ctx.moveTo(h, o);
     ctx.lineTo(big - o, h);

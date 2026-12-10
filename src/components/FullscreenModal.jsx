@@ -197,6 +197,7 @@ export default function FullscreenModal({
                     : `${layer.width}px`,
                   height: layer.type === 'shape' ? `${layer.height || layer.width}px` : (layer.type !== 'text' && layer.height ? `${layer.height}px` : 'auto'),
                   transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
+                  mixBlendMode: layer.blendMode || 'normal',
                   zIndex: index + 1,
                   cursor: 'inherit'
                 }}

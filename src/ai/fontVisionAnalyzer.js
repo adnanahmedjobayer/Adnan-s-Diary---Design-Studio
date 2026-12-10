@@ -1,5 +1,7 @@
 import { getLibraryFonts } from '../library/fonts/loadFonts';
+import { getUserAssets } from '../utils/userLibrary';
 
+const FONT_DNA_CACHE_KEY = 'adnans_font_dna_cache_v2';
 const fontDnaCache = new Map();
 let catalogPromise = null;
 
@@ -21,12 +23,12 @@ function pixelsDiffer(a, b) {
 }
 
 function measureVisualDna(ctx, fontName, w, h, monoBangla, serifBangla) {
-  const bnSample = 'অআমক';
+  const bnSample = '\u0985\u0986\u09AE\u0995';
   const testMono = renderPixelMask(ctx, bnSample, `24px "${fontName}", monospace`, w, h);
   const testSerif = renderPixelMask(ctx, bnSample, `24px "${fontName}", serif`, w, h);
   const supportsBangla = pixelsDiffer(testMono, monoBangla) || pixelsDiffer(testSerif, serifBangla);
 
-  const sample = supportsBangla ? 'আমার সোনার Abg' : 'Beautiful Quote Abg';
+  const sample = supportsBangla ? '\u0986\u09AE\u09BE\u09B0 \u09B8\u09CB\u09A8\u09BE\u09B0 Abg' : 'Beautiful Quote Abg';
   const data = renderPixelMask(ctx, sample, `24px "${fontName}", sans-serif`, w, h);
 
   let minX = w, maxX = 0, minY = h, maxY = 0;
@@ -86,21 +88,64 @@ function measureVisualDna(ctx, fontName, w, h, monoBangla, serifBangla) {
   };
 }
 
+function hydrateStoredDna(fontNames) {
+  try {
+    const raw = localStorage.getItem(FONT_DNA_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    const nameSet = new Set(fontNames);
+    for (const [k, v] of Object.entries(parsed)) {
+      if (nameSet.has(k) && v && typeof v.weight === 'number') {
+        fontDnaCache.set(k, v);
+      }
+    }
+  } catch {}
+}
+
+function persistDnaCache() {
+  try {
+    const obj = {};
+    for (const [k, v] of fontDnaCache.entries()) {
+      obj[k] = v;
+    }
+    localStorage.setItem(FONT_DNA_CACHE_KEY, JSON.stringify(obj));
+  } catch {}
+}
+
 export async function getFontDnaCatalog() {
   const libFonts = getLibraryFonts() || [];
-  if (fontDnaCache.size > 0 && fontDnaCache.size >= libFonts.length) {
+  let userFonts = [];
+  try {
+    userFonts = await getUserAssets('fonts');
+  } catch {}
+
+  const allNames = Array.from(
+    new Set([
+      ...libFonts.map((f) => f?.name).filter(Boolean),
+      ...userFonts.map((f) => f?.name).filter(Boolean)
+    ])
+  );
+
+  if (fontDnaCache.size === 0) {
+    hydrateStoredDna(allNames);
+  }
+
+  const missing = allNames.filter((n) => !fontDnaCache.has(n));
+  if (missing.length === 0) {
     return fontDnaCache;
   }
+
   if (catalogPromise) return catalogPromise;
 
   catalogPromise = (async () => {
     try {
-      const loadTasks = libFonts.map((f) =>
-        document?.fonts?.load ? document.fonts.load(`24px "${f.name}"`).catch(() => {}) : Promise.resolve()
+      const loadTasks = missing.map((n) =>
+        document?.fonts?.load ? document.fonts.load(`24px "${n}"`).catch(() => {}) : Promise.resolve()
       );
       await Promise.race([
         Promise.allSettled(loadTasks),
-        new Promise((res) => setTimeout(res, 400))
+        new Promise((res) => setTimeout(res, 450))
       ]);
     } catch {}
 
@@ -111,16 +156,17 @@ export async function getFontDnaCatalog() {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
     if (ctx) {
-      const monoBangla = renderPixelMask(ctx, 'অআমক', '24px monospace', w, h);
-      const serifBangla = renderPixelMask(ctx, 'অআমক', '24px serif', w, h);
+      const monoBangla = renderPixelMask(ctx, '\u0985\u0986\u09AE\u0995', '24px monospace', w, h);
+      const serifBangla = renderPixelMask(ctx, '\u0985\u0986\u09AE\u0995', '24px serif', w, h);
 
-      for (const f of libFonts) {
-        if (!f?.name || fontDnaCache.has(f.name)) continue;
+      for (const name of missing) {
+        if (!name || fontDnaCache.has(name)) continue;
         fontDnaCache.set(
-          f.name,
-          measureVisualDna(ctx, f.name, w, h, monoBangla, serifBangla)
+          name,
+          measureVisualDna(ctx, name, w, h, monoBangla, serifBangla)
         );
       }
+      persistDnaCache();
     }
 
     catalogPromise = null;
@@ -161,4 +207,50 @@ export function pickBestMatchingFont(
   if (!scored.length) return null;
   const pickIdx = Math.min(scored.length - 1, rankIndex % Math.min(4, scored.length));
   return scored[pickIdx].name;
+}
+
+export function pickPairedFonts(
+  fontDnaMap,
+  headStyle,
+  subStyle,
+  { headNeedBn = true, subNeedBn = true, rankIndex = 0 } = {}
+) {
+  const headFont = pickBestMatchingFont(fontDnaMap, headStyle, {
+    needBangla: headNeedBn,
+    rankIndex
+  });
+
+  if (!fontDnaMap || fontDnaMap.size === 0) {
+    return { headFont, subFont: headFont };
+  }
+
+  let candidates = Array.from(fontDnaMap.values());
+  if (subNeedBn) {
+    const bnOnly = candidates.filter((c) => c.supportsBangla);
+    if (bnOnly.length > 0) candidates = bnOnly;
+  }
+  if (headFont && candidates.length > 1) {
+    const others = candidates.filter((c) => c.name !== headFont);
+    if (others.length > 0) candidates = others;
+  }
+
+  const headDna = headFont ? fontDnaMap.get(headFont) : null;
+  const scored = candidates
+    .map((c) => {
+      const dw = c.weight - (subStyle?.weight ?? 0.35);
+      const dwr = c.widthRatio - (subStyle?.widthRatio ?? 0.5);
+      const ds = c.slant - (subStyle?.slant ?? 0.15);
+      const dc = c.complexity - (subStyle?.complexity ?? 0.3);
+      let dist = dw * dw * 1.4 + dwr * dwr * 0.9 + ds * ds * 1.1 + dc * dc * 1.3;
+      if (c.complexity > 0.72 || c.weight > 0.75) dist += 0.18;
+      if (headDna && Math.abs(c.weight - headDna.weight) > 0.12) dist -= 0.08;
+      return { name: c.name, dist };
+    })
+    .sort((a, b) => a.dist - b.dist);
+
+  const pickIdx = Math.min(scored.length - 1, rankIndex % Math.min(3, scored.length));
+  return {
+    headFont,
+    subFont: scored[pickIdx]?.name || headFont
+  };
 }

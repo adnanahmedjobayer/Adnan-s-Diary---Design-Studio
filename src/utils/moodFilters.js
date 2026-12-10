@@ -1,7 +1,7 @@
 export const MOOD_FILTERS = [
   {
     id: 'none',
-    label: 'স্বাভাবিক',
+    label: 'Normal',
     previewBg: 'linear-gradient(135deg, #334155, #1e293b)'
   },
   {

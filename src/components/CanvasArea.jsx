@@ -143,6 +143,54 @@ export const renderShapeSVG = (
   const solidFill = shapeFillOff ? 'none' : fillCol;
 
   switch (shapeId) {
+    case 'swash-flourish':
+      return wrapSvg(
+        <path d="M6 66 C20 34 40 24 58 40 C74 54 88 46 94 26 C88 40 74 44 60 30 C40 12 18 24 6 66 Z M78 62 C70 72 54 74 44 66 C56 68 68 64 78 62 Z" fill={solidFill} {...extraStroke} />
+      );
+    case 'swash-curl':
+      return wrapSvg(
+        <path d="M12 72 C14 34 44 16 74 26 C88 31 92 48 80 56 C70 62 60 54 64 44 C68 36 78 40 76 48 C82 38 72 28 54 28 C34 28 22 44 18 72 Z" fill={solidFill} {...extraStroke} />
+      );
+    case 'swash-underline':
+      return wrapSvg(
+        <path d="M6 58 Q36 32 76 44 Q88 48 95 40 Q82 54 62 50 Q32 42 6 58 Z" fill={solidFill} {...extraStroke} />
+      );
+    case 'doodle-heart':
+      return wrapSvg(
+        <path d="M50 84 C24 66 10 46 18 26 C26 10 44 16 50 30 C56 14 74 10 82 28 C90 48 74 68 50 84 Z M32 24 C22 28 18 42 28 54" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" strokeLinejoin="round" {...dashProps} />
+      );
+    case 'winged-heart':
+      return wrapSvg(
+        <>
+          <path d="M50 76 C30 62 24 48 32 36 C38 28 46 32 50 40 C54 32 62 28 68 36 C76 48 70 62 50 76 Z" fill={solidFill} {...extraStroke} />
+          <path d="M28 46 C14 40 6 28 10 20 C18 26 24 30 30 36 M24 54 C12 52 8 44 10 38 M72 46 C86 40 94 28 90 20 C82 26 76 30 70 36 M76 54 C88 52 92 44 90 38" fill="none" stroke={borderCol} strokeWidth={getW(2.8)} strokeLinecap="round" {...dashProps} />
+        </>
+      );
+    case 'dove-bird':
+      return wrapSvg(
+        <path d="M88 26 C72 26 62 34 54 44 C48 26 32 14 14 12 C22 24 26 36 28 46 C18 44 10 46 6 52 C18 54 26 56 34 62 C26 70 18 76 12 84 C28 80 42 74 52 64 C62 62 72 56 78 46 C84 42 90 36 94 32 C90 30 89 28 88 26 Z" fill={solidFill} {...extraStroke} />
+      );
+    case 'bird-flock':
+      return wrapSvg(
+        <>
+          <path d="M18 46 Q26 34 34 44 Q42 34 50 46 Q42 40 34 48 Q26 40 18 46 Z" fill={solidFill} {...extraStroke} />
+          <path d="M54 28 Q60 18 66 26 Q72 18 78 28 Q72 23 66 30 Q60 23 54 28 Z" fill={solidFill} {...extraStroke} />
+          <path d="M44 68 Q52 58 60 66 Q68 58 76 68 Q68 62 60 70 Q52 62 44 68 Z" fill={solidFill} {...extraStroke} />
+        </>
+      );
+    case 'paint-splatter':
+      return wrapSvg(
+        <>
+          <path d="M12 42 Q32 32 54 38 T90 36 L86 64 Q64 70 42 62 T14 60 Z" fill={solidFill} {...extraStroke} />
+          <circle cx="16" cy="24" r="3" fill={solidFill} />
+          <circle cx="84" cy="76" r="3.5" fill={solidFill} />
+          <circle cx="72" cy="22" r="2" fill={solidFill} />
+        </>
+      );
+    case 'sketch-arrow':
+      return wrapSvg(
+        <path d="M12 68 Q38 42 82 34 M66 22 L84 34 L72 52" fill="none" stroke={borderCol} strokeWidth={getW(3.5)} strokeLinecap="round" strokeLinejoin="round" {...dashProps} />
+      );
     case 'rect-solid':
       return wrapSvg(
         <rect x="6" y="6" width="88" height="88" rx="14" fill={solidFill} {...extraStroke} />
@@ -340,6 +388,11 @@ export const ObjectLayerContent = memo(function ObjectLayerContent({ layer }) {
   if (layer.shadow) {
     filters.push(`drop-shadow(${layer.shadowX ?? 0}px ${layer.shadowY ?? 4}px ${layer.shadowBlur ?? 8}px ${layer.shadowColor || 'rgba(0,0,0,0.8)'})`);
   }
+  if (layer.glowEnabled) {
+    const gb = layer.glowBlur ?? 14;
+    const gc = layer.glowColor || '#38bdf8';
+    filters.push(`drop-shadow(0px 0px ${gb}px ${gc}) drop-shadow(0px 0px ${Math.round(gb * 0.45)}px ${gc})`);
+  }
   if (layer.embossEnabled) {
     filters.push(`drop-shadow(-1px -1px 0px rgba(255,255,255,0.55)) drop-shadow(2px 2px 1px rgba(0,0,0,0.75))`);
   }
@@ -469,6 +522,56 @@ export const ObjectLayerContent = memo(function ObjectLayerContent({ layer }) {
         />
       )}
     </div>
+  ) : layer.maskImageSrc ? (
+    (() => {
+      const maskId = `shm_${String(layer.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      const mz = layer.maskZoom ?? 1;
+      const mx = layer.maskX ?? 0;
+      const my = layer.maskY ?? 0;
+      const maskSvg = renderShapeSVG(
+        layer.shapeId,
+        '#ffffff',
+        1,
+        null,
+        0,
+        layer.customShape,
+        `${layer.id}_m`,
+        false,
+        Boolean(layer.shapeFillOff)
+      );
+      return (
+        <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={{ opacity: layer.opacity ?? 0.95, display: 'block', overflow: 'visible' }}>
+          <defs>
+            <mask id={maskId}>{maskSvg.props.children}</mask>
+          </defs>
+          <g mask={`url(#${maskId})`}>
+            <image
+              href={layer.maskImageSrc}
+              x={50 + mx - (100 * mz) / 2}
+              y={50 + my - (100 * mz) / 2}
+              width={100 * mz}
+              height={100 * mz}
+              preserveAspectRatio="xMidYMid slice"
+            />
+          </g>
+          {layer.strokeEnabled && (
+            <g style={{ pointerEvents: 'none' }}>
+              {renderShapeSVG(
+                layer.shapeId,
+                'transparent',
+                1,
+                layer.strokeColor || '#ffffff',
+                layer.strokeWidth ?? 2,
+                layer.customShape,
+                `${layer.id}_ms`,
+                Boolean(layer.strokeDash),
+                true
+              ).props.children}
+            </g>
+          )}
+        </svg>
+      );
+    })()
   ) : (
     renderShapeSVG(
       layer.shapeId,
@@ -1281,6 +1384,7 @@ export default function CanvasArea({
                 height: layerHeightStyle,
                 transform: `translate(-50%, -50%) rotate(${layer.rotation || 0}deg)`,
                 outline: isGrouped ? '1.5px dashed #38bdf8' : undefined,
+                mixBlendMode: layer.blendMode || 'normal',
                 zIndex: index + 1
               }}
             >
