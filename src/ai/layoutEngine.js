@@ -15,46 +15,148 @@ export function buildNeuralBgPatch(bgConfig, nnPrediction) {
   };
 }
 
-function estimateBoxPct(layer, vision) {
+function splitGraphemes(str) {
+  if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+    const seg = new Intl.Segmenter('en', { granularity: 'grapheme' });
+    return Array.from(seg.segment(str), (s) => s.segment);
+  }
+  return Array.from(str);
+}
+
+function measureWrappedText(ctx, text, maxWidth) {
+  const paragraphs = (text || ' ').split('\n');
+  const lines = [];
+  for (const para of paragraphs) {
+    const words = para.split(' ');
+    let current = '';
+    for (const word of words) {
+      const test = current ? `${current} ${word}` : word;
+      if (ctx.measureText(test).width > maxWidth) {
+        if (current) {
+          lines.push(current);
+          current = '';
+        }
+        if (ctx.measureText(word).width > maxWidth) {
+          const chars = splitGraphemes(word);
+          let chunk = '';
+          for (const ch of chars) {
+            const tChunk = chunk + ch;
+            if (ctx.measureText(tChunk).width > maxWidth && chunk) {
+              lines.push(chunk);
+              chunk = ch;
+            } else {
+              chunk = tChunk;
+            }
+          }
+          current = chunk;
+        } else {
+          current = word;
+        }
+      } else {
+        current = test;
+      }
+    }
+    lines.push(current);
+  }
+  const widest = Math.max(20, ...lines.map((ln) => ctx.measureText(ln || ' ').width));
+  return { lines, widest };
+}
+
+function estimateBoxPct(layer, vision, fontDna = null) {
   const previewW = vision?.previewW || 260;
   const previewH = vision?.previewH || 260;
   const fSize = layer.fontSize || 22;
   const padX = layer.paddingX ?? 0;
   const padY = layer.paddingY ?? 0;
-  const boxW = layer.width || previewW * 0.78;
-  let lines = (layer.text || ' ').split('\n').length;
+  const maxWrapW = (layer.width || previewW * 0.88) - padX * 2;
+  let lineCount = (layer.text || ' ').split('\n').length;
+  let boxW = layer.width || previewW * 0.78;
 
   if (vision?.ctx) {
+    vision.ctx.save();
     vision.ctx.font = `${layer.isItalic ? 'italic ' : ''}${layer.isBold === false ? 400 : 700} ${fSize}px "${layer.font || 'sans-serif'}", sans-serif`;
-    const maxAllow = Math.max(40, boxW - padX * 2);
-    let totalLines = 0;
-    for (const rl of (layer.text || ' ').split('\n')) {
-      const w = vision.ctx.measureText(rl || ' ').width;
-      totalLines += Math.max(1, Math.ceil(w / Math.max(40, maxAllow)));
+    if ('letterSpacing' in vision.ctx) {
+      vision.ctx.letterSpacing = `${layer.letterSpacing ?? 0}px`;
     }
-    lines = totalLines;
+    const res = measureWrappedText(vision.ctx, layer.text || ' ', Math.max(36, maxWrapW));
+    vision.ctx.restore();
+    lineCount = res.lines.length;
+    boxW = Math.min(previewW * 0.94, res.widest + padX * 2 + 4);
   }
 
-  const lineH = fSize * (layer.lineHeight ?? 1.2);
-  const hPx = Math.max(fSize, (lines - 1) * lineH + fSize + padY * 2);
+  const heightScale = fontDna?.heightScale ?? 1;
+  const lineH = fSize * Math.max(layer.lineHeight ?? 1.2, 1.05 * heightScale);
+  const hPx = Math.max(fSize * heightScale, (lineCount - 1) * lineH + fSize * heightScale + padY * 2);
   return {
     wPct: (boxW / previewW) * 100,
-    hPct: (hPx / previewH) * 100
+    hPct: (hPx / previewH) * 100,
+    boxPxW: boxW
   };
 }
 
-function computeSmartFontSize(text, rawPredictedSize, isHead) {
+function resolveFontSizeForLayer(text, rawPredictedSize, isHead, vision, isTrained, fontDna = null) {
+  const previewH = vision?.previewH || 330;
+  const hRatio = Math.max(0.45, Math.min(1.15, previewH / 330));
+
+  const wScale = fontDna?.widthScale ?? 1.0;
+  const hScale = fontDna?.heightScale ?? 1.0;
+  const spaceNorm = wScale * 0.62 + hScale * 0.38;
+  const spaceCompensation = Math.max(0.75, Math.min(1.14, 1 / Math.pow(Math.max(0.55, spaceNorm), 0.55)));
+  const adjustedSize = rawPredictedSize * spaceCompensation;
+
+  if (isTrained) {
+    const safeMin = 10;
+    const safeMax = Math.max(24, Math.round(72 * hRatio));
+    return Math.max(safeMin, Math.min(safeMax, Math.round(adjustedSize)));
+  }
+
   const clean = (text || '').trim();
   const len = clean.length;
   const lineCount = clean.split('\n').length;
   let maxCap = isHead ? 42 : 24;
-  let minCap = isHead ? 15 : 12;
-  if (len > 80 || lineCount >= 4) {
-    maxCap = isHead ? 21 : 16;
-  } else if (len > 40 || lineCount >= 2) {
+  const minCap = isHead ? 14 : 11;
+  if (len > 90 || lineCount >= 4) {
+    maxCap = isHead ? 21 : 15;
+  } else if (len > 45 || lineCount >= 2) {
     maxCap = isHead ? 28 : 19;
   }
-  return Math.max(minCap, Math.min(maxCap, Math.round(rawPredictedSize)));
+  maxCap = Math.max(minCap + 2, Math.round(maxCap * hRatio));
+  const scaled = Math.round(adjustedSize * (hRatio < 0.8 ? 0.85 : 1));
+  return Math.max(minCap, Math.min(maxCap, scaled));
+}
+
+function resolveLineHeightForFont(baseLh, fontDna = null) {
+  if (!fontDna) return baseLh;
+  const hScale = fontDna.heightScale ?? 1.0;
+  const comp = fontDna.complexity ?? 0.4;
+  const minNeed = hScale > 1.1 || comp > 0.62 ? 1.15 + Math.max(0, hScale - 1) * 0.45 : 1.05;
+  return Number(Math.max(baseLh, minNeed).toFixed(2));
+}
+
+function resolveObstacleOverlap(patch, box, obstacles) {
+  if (!obstacles || !obstacles.length) return;
+  const hw = box.wPct / 2;
+  const hh = box.hPct / 2;
+
+  for (const ob of obstacles) {
+    const obHw = (ob.wPct || 24) / 2;
+    const obHh = (ob.hPct || 24) / 2;
+    const overlapX = Math.abs(patch.x - ob.x) < hw + obHw - 2;
+    const overlapY = Math.abs(patch.y - ob.y) < hh + obHh - 2;
+
+    if (overlapX && overlapY) {
+      const aboveY = ob.y - obHh - hh - 4;
+      const belowY = ob.y + obHh + hh + 4;
+      const canAbove = aboveY >= hh + 4;
+      const canBelow = belowY <= 96 - hh;
+
+      if (canAbove && (!canBelow || Math.abs(patch.y - aboveY) <= Math.abs(patch.y - belowY))) {
+        patch.y = Number(aboveY.toFixed(1));
+      } else if (canBelow) {
+        patch.y = Number(belowY.toFixed(1));
+      }
+    }
+  }
 }
 
 export function applyNeuralDesignToLayers({
@@ -68,6 +170,7 @@ export function applyNeuralDesignToLayers({
 }) {
   if (!nnPrediction) return curLayers;
 
+  const isTrained = Boolean(nnPrediction.isTrained);
   const baseLayers = curLayers.filter((l) => !l.aiGenerated);
   const unlockedTexts = baseLayers
     .filter((l) => l.visible !== false && !l.locked && l.type === 'text')
@@ -87,7 +190,7 @@ export function applyNeuralDesignToLayers({
   const shadowPatch = nnPrediction.shadowEnabled
     ? {
         shadow: true,
-        shadowColor: `rgba(${nnPrediction.shadowR ?? 0},${nnPrediction.shadowG ?? 0},${nnPrediction.shadowB ?? 0},0.86)`,
+        shadowColor: `rgba(${nnPrediction.shadowR ?? 0},${nnPrediction.shadowG ?? 0},${nnPrediction.shadowB ?? 0},0.88)`,
         shadowBlur: Math.max(3, nnPrediction.shadowBlur ?? 10),
         shadowX: 0,
         shadowY: 3
@@ -122,11 +225,13 @@ export function applyNeuralDesignToLayers({
     const isMain = idx === mainIndex;
     const isTopTag = totalCount >= 3 && idx === 0;
     const pickedFont = isMain ? headFont : subFont;
+    const activeFontName = doFont ? (pickedFont || t.font) : t.font;
+    const fontDna = fontDnaMap?.get(activeFontName) || null;
 
     let patch = { ...t };
 
     if (doFont) {
-      patch.font = pickedFont || t.font;
+      patch.font = activeFontName;
       patch.isBold = isMain ? nnPrediction.headBold : isTopTag ? true : nnPrediction.subBold;
       patch.isItalic = isMain ? nnPrediction.headItalic : isTopTag ? false : nnPrediction.subItalic;
     }
@@ -141,28 +246,29 @@ export function applyNeuralDesignToLayers({
       const nextAlign = isMain ? nnPrediction.headAlign : nnPrediction.subAlign;
       const widthRatio = isMain ? nnPrediction.headWidthRatio : nnPrediction.subWidthRatio;
       const cleanStr = (t.text || '').trim();
-      const shortSingleLine = cleanStr.length <= 28 && !cleanStr.includes('\n');
-      const nextWidth = shortSingleLine ? null : Math.round(vision.previewW * widthRatio);
+      const shortSingleLine = cleanStr.length <= 24 && !cleanStr.includes('\n');
+      const nextWidth = shortSingleLine ? null : Math.round((vision?.previewW || 330) * widthRatio);
 
       const baseTargetSize = isMain
         ? nnPrediction.headSize
         : isTopTag
-        ? Math.max(12, Math.round(nnPrediction.subSize * 0.85))
+        ? Math.max(11, Math.round(nnPrediction.subSize * 0.85))
         : nnPrediction.subSize;
 
       patch.x = rawX;
       patch.y = rawY;
       patch.align = nextAlign;
       patch.width = nextWidth;
-      patch.fontSize = computeSmartFontSize(t.text, baseTargetSize, isMain);
-      patch.lineHeight = isMain ? nnPrediction.headLineHeight : nnPrediction.subLineHeight;
+      patch.fontSize = resolveFontSizeForLayer(t.text, baseTargetSize, isMain, vision, isTrained, fontDna);
+      const rawLh = isMain ? nnPrediction.headLineHeight : nnPrediction.subLineHeight;
+      patch.lineHeight = resolveLineHeightForFont(rawLh, fontDna);
       patch.letterSpacing = isMain ? nnPrediction.headLetterSpacing : isTopTag ? 1.5 : 0;
     }
 
     if (doStyle) {
       const useCardBg = isMain ? Boolean(nnPrediction.headCardBg) : Boolean(nnPrediction.subCardBg);
       patch.textBgEnabled = useCardBg;
-      patch.textBgColor = nnPrediction.headCardColor || 'rgba(15, 23, 42, 0.68)';
+      patch.textBgColor = nnPrediction.headCardColor || 'rgba(15, 23, 42, 0.72)';
       patch.textBgRadius = 10;
       patch.paddingX = useCardBg ? 12 : 0;
       patch.paddingY = useCardBg ? 7 : 0;
@@ -170,7 +276,7 @@ export function applyNeuralDesignToLayers({
         ...patch,
         ...shadowPatch,
         ...(isMain ? strokePatch : { strokeEnabled: false }),
-        opacity: isTopTag ? 0.82 : 1
+        opacity: isTopTag ? 0.84 : 1
       };
 
       if (isMain && nnPrediction.useGradient) {
@@ -191,12 +297,28 @@ export function applyNeuralDesignToLayers({
       }
     }
 
-    const box = estimateBoxPct(patch, vision);
+    let box = estimateBoxPct(patch, vision, fontDna);
+
+    if ((doLayout || doFont) && box.wPct > 90) {
+      const shrink = 86 / box.wPct;
+      if (patch.width === null) {
+        if (shrink >= 0.82) {
+          patch.fontSize = Math.max(10, Math.floor((patch.fontSize || 22) * shrink));
+        } else {
+          patch.width = Math.round((vision?.previewW || 330) * 0.86);
+        }
+        box = estimateBoxPct(patch, vision, fontDna);
+      }
+    }
+
     if (doLayout) {
       const halfW = Math.min(44, box.wPct / 2);
       const halfH = Math.min(42, box.hPct / 2);
-      patch.x = Number(Math.max(halfW + 4, Math.min(96 - halfW, patch.x)).toFixed(1));
-      patch.y = Number(Math.max(halfH + 4, Math.min(96 - halfH, patch.y)).toFixed(1));
+      patch.x = Number(Math.max(halfW + 3, Math.min(97 - halfW, patch.x)).toFixed(1));
+      patch.y = Number(Math.max(halfH + 3, Math.min(97 - halfH, patch.y)).toFixed(1));
+      if (!isTrained) {
+        resolveObstacleOverlap(patch, box, vision?.obstacles);
+      }
     }
 
     return { patch, box };
@@ -211,28 +333,28 @@ export function applyNeuralDesignToLayers({
     const sHalfW = s.box.wPct / 2;
 
     const xOverlaps = Math.abs(h.patch.x - s.patch.x) < (hHalfW + sHalfW) * 0.85;
-    const minSepY = hHalfH + sHalfH + (addAccents ? 7.5 : 3.5);
+    const minSepY = hHalfH + sHalfH + (addAccents ? 8.0 : 3.2);
     const dy = s.patch.y - h.patch.y;
 
     if (xOverlaps && Math.abs(dy) < minSepY) {
       if (dy >= 0) {
         const pushedY = h.patch.y + minSepY;
-        if (pushedY + sHalfH <= 96) {
+        if (pushedY + sHalfH <= 97) {
           s.patch.y = Number(pushedY.toFixed(1));
         } else {
-          const pullHeadY = Math.max(hHalfH + 4, 96 - sHalfH - minSepY);
+          const pullHeadY = Math.max(hHalfH + 3, 97 - sHalfH - minSepY);
           h.patch.y = Number(pullHeadY.toFixed(1));
-          s.patch.y = Number(Math.min(96 - sHalfH, pullHeadY + minSepY).toFixed(1));
+          s.patch.y = Number(Math.min(97 - sHalfH, pullHeadY + minSepY).toFixed(1));
         }
       } else {
         const pushedY = h.patch.y - minSepY;
-        if (pushedY - sHalfH >= 4) {
+        if (pushedY - sHalfH >= 3) {
           s.patch.y = Number(pushedY.toFixed(1));
         }
       }
     }
   } else if (doLayout && draftPatches.length >= 3) {
-    const gap = addAccents ? 5.2 : 3.8;
+    const gap = addAccents ? 5.6 : 4.0;
     const totalH =
       draftPatches.reduce((acc, d) => acc + d.box.hPct, 0) +
       gap * (draftPatches.length - 1);
@@ -251,11 +373,16 @@ export function applyNeuralDesignToLayers({
   const updatedLayers = baseLayers.map((l) => (textUpdates.has(l.id) ? textUpdates.get(l.id) : l));
 
   if (addAccents && mode !== 'font' && draftPatches.length >= 1 && !nnPrediction.headCardBg) {
+    const headBoxW = draftPatches[mainIndex]?.box?.boxPxW || 160;
+    const accentW = Math.max(76, Math.min(168, Math.round(headBoxW * 0.65)));
     let accentLayer = null;
+
     if (draftPatches.length >= 2) {
       const topItem = draftPatches[mainIndex];
       const botItem = draftPatches[draftPatches.length - 1];
-      const midY = (topItem.patch.y + botItem.patch.y) / 2;
+      const topBottomEdge = topItem.patch.y + topItem.box.hPct / 2;
+      const botTopEdge = botItem.patch.y - botItem.box.hPct / 2;
+      const midY = (topBottomEdge + botTopEdge) / 2;
       accentLayer = {
         id: 'ai_accent_divider',
         aiGenerated: true,
@@ -264,10 +391,10 @@ export function applyNeuralDesignToLayers({
         shapeId: variantIndex % 2 === 0 ? 'divider-flower' : 'underline-wave',
         x: topItem.patch.x,
         y: Number(Math.max(8, Math.min(92, midY)).toFixed(1)),
-        width: 108,
+        width: accentW,
         height: 18,
         color: nnPrediction.subHex || headHex,
-        opacity: 0.78,
+        opacity: 0.8,
         z: 1
       };
     } else {
@@ -281,10 +408,10 @@ export function applyNeuralDesignToLayers({
         shapeId: 'underline-wave',
         x: onlyItem.patch.x,
         y: Number(yBelow.toFixed(1)),
-        width: 112,
+        width: accentW,
         height: 18,
         color: headHex,
-        opacity: 0.75,
+        opacity: 0.78,
         z: 1
       };
     }

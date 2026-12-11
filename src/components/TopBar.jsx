@@ -124,7 +124,7 @@ const TopBar = memo(function TopBar({
 
           <button
             className="icon-btn"
-            title="Themes"
+            title="Quotes"
             onClick={() => {
               setOpenMenu(null);
               onOpenQuotes();

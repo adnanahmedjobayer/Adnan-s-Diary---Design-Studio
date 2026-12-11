@@ -154,7 +154,7 @@ export async function registerSessionAdpFont(name, ext, buffer) {
   sessionAdpBuffers.set(name, { name, ext, buffer: buffer.slice(0) });
 }
 
-export async function getFontBinaryForAdp(fontName) {
+export async function getFontBinaryForAdp(fontName, { onlyUser = false } = {}) {
   if (!fontName || fontName === 'sans-serif') return null;
 
   if (sessionAdpBuffers.has(fontName)) {
@@ -173,6 +173,23 @@ export async function getFontBinaryForAdp(fontName) {
       return { name: fontName, ext: rec.ext || 'ttf', buffer: rec.buffer };
     }
   }
+
+  const userFonts = await getUserAssets('fonts');
+  const matchedUser = userFonts.find((f) => f.name === fontName && f.buffer);
+  if (matchedUser) {
+    sessionFontMeta.set(fontName, {
+      id: matchedUser.id,
+      name: matchedUser.name,
+      ext: matchedUser.ext || 'ttf'
+    });
+    return {
+      name: fontName,
+      ext: matchedUser.ext || 'ttf',
+      buffer: matchedUser.buffer
+    };
+  }
+
+  if (onlyUser) return null;
 
   const libFont = getLibraryFonts().find((f) => f.name === fontName);
   if (libFont && libFont.url) {

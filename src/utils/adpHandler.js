@@ -1,4 +1,7 @@
 import JSZip from 'jszip';
+import { getLibraryBackgrounds } from '../library/backgrounds/loadBackgrounds';
+import { getLibraryStickers } from '../library/stickers/loadStickers';
+import { getLibraryFonts } from '../library/fonts/loadFonts';
 import { getFontBinaryForAdp, registerSessionAdpFont } from './userLibrary';
 
 function getExtFromMime(mime = '', fallback = 'png') {
@@ -16,7 +19,39 @@ async function srcToBlob(src) {
   return await res.blob();
 }
 
-// বর্তমান ডিজাইন থেকে .adp (ZIP v2) Blob তৈরি
+function toAppSourcePath(src) {
+  if (!src || typeof src !== 'string') return src;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const origin = window.location.origin;
+    if (src.startsWith(origin + '/')) {
+      return src.slice(origin.length);
+    }
+  }
+  return src;
+}
+
+function buildSourceSet(list, keys) {
+  const set = new Set();
+  for (const item of list || []) {
+    for (const k of keys) {
+      const v = item?.[k];
+      if (v && typeof v === 'string') {
+        set.add(v);
+        set.add(toAppSourcePath(v));
+      }
+    }
+  }
+  return set;
+}
+
+function isUserUploadedSrc(src, libSrcSet) {
+  if (!src || typeof src !== 'string') return false;
+  if (libSrcSet && (libSrcSet.has(src) || libSrcSet.has(toAppSourcePath(src)))) {
+    return false;
+  }
+  return src.startsWith('blob:') || src.startsWith('data:');
+}
+
 export async function createAdpBlob({
   title = 'My Theme',
   bgConfig,
@@ -29,44 +64,57 @@ export async function createAdpBlob({
   const cleanLayers = JSON.parse(JSON.stringify(layers));
   const usedFonts = new Set();
   const fontAssets = [];
+  const appFontSources = [];
 
-  // ১. ব্যাকগ্রাউন্ড ইমেজ থাকলে assets/backgrounds-এ প্যাক করা
+  const libBgSrcs = buildSourceSet(getLibraryBackgrounds(), ['imageSrc', 'src']);
+  const libStickerSrcs = buildSourceSet(getLibraryStickers(), ['src']);
+  const libFonts = getLibraryFonts() || [];
+
   if (cleanBg.useImage && cleanBg.imageSrc) {
-    try {
-      const bgBlob = await srcToBlob(cleanBg.imageSrc);
-      const ext = getExtFromMime(bgBlob.type, 'jpg');
-      const assetPath = `assets/backgrounds/bg.${ext}`;
-      zip.file(assetPath, bgBlob);
-      cleanBg.imageAsset = assetPath;
-      delete cleanBg.imageSrc;
-    } catch (err) {
-      console.warn('Background image pack skipped:', err);
+    if (isUserUploadedSrc(cleanBg.imageSrc, libBgSrcs)) {
+      try {
+        const bgBlob = await srcToBlob(cleanBg.imageSrc);
+        const ext = getExtFromMime(bgBlob.type, 'jpg');
+        const assetPath = `assets/backgrounds/bg.${ext}`;
+        zip.file(assetPath, bgBlob);
+        cleanBg.imageAsset = assetPath;
+        delete cleanBg.imageSrc;
+      } catch (err) {
+        console.warn('Background image pack skipped:', err);
+      }
+    } else {
+      cleanBg.imageSrc = toAppSourcePath(cleanBg.imageSrc);
+      delete cleanBg.imageAsset;
     }
   }
 
-  // ২. স্টিকার/ইমেজ (এবং rawSrc), টেক্সট টেক্সচার ও ফন্ট সংগ্রহ করা
   for (const layer of cleanLayers) {
     if (layer.type === 'image' || layer.type === 'sticker') {
       const origSrc = layer.src;
       const origRaw = layer.rawSrc;
 
       if (origSrc) {
-        try {
-          const stBlob = await srcToBlob(origSrc);
-          const ext = getExtFromMime(stBlob.type, 'png');
-          const assetPath = `assets/stickers/${layer.id}.${ext}`;
-          zip.file(assetPath, stBlob);
-          layer.srcAsset = assetPath;
-          delete layer.src;
-        } catch (err) {
-          console.warn('Sticker pack skipped:', err);
+        if (isUserUploadedSrc(origSrc, libStickerSrcs)) {
+          try {
+            const stBlob = await srcToBlob(origSrc);
+            const ext = getExtFromMime(stBlob.type, 'png');
+            const assetPath = `assets/stickers/${layer.id}.${ext}`;
+            zip.file(assetPath, stBlob);
+            layer.srcAsset = assetPath;
+            delete layer.src;
+          } catch (err) {
+            console.warn('Sticker pack skipped:', err);
+          }
+        } else {
+          layer.src = toAppSourcePath(origSrc);
+          delete layer.srcAsset;
         }
       }
 
       if (origRaw) {
         if (origRaw === origSrc) {
           delete layer.rawSrc;
-        } else {
+        } else if (isUserUploadedSrc(origRaw, libStickerSrcs)) {
           try {
             const rawBlob = await srcToBlob(origRaw);
             const ext = getExtFromMime(rawBlob.type, 'png');
@@ -77,21 +125,47 @@ export async function createAdpBlob({
           } catch (err) {
             console.warn('Raw sticker pack skipped:', err);
           }
+        } else {
+          layer.rawSrc = toAppSourcePath(origRaw);
+          delete layer.rawSrcAsset;
         }
+      }
+    }
+
+    if (layer.type === 'shape' && layer.maskImageSrc) {
+      if (isUserUploadedSrc(layer.maskImageSrc, libBgSrcs)) {
+        try {
+          const mBlob = await srcToBlob(layer.maskImageSrc);
+          const ext = getExtFromMime(mBlob.type, 'png');
+          const mPath = `assets/textures/${layer.id}_mask.${ext}`;
+          zip.file(mPath, mBlob);
+          layer.maskImageAsset = mPath;
+          delete layer.maskImageSrc;
+        } catch (err) {
+          console.warn('Mask image pack skipped:', err);
+        }
+      } else {
+        layer.maskImageSrc = toAppSourcePath(layer.maskImageSrc);
+        delete layer.maskImageAsset;
       }
     }
 
     if (layer.type === 'text') {
       if (layer.textureSrc) {
-        try {
-          const texBlob = await srcToBlob(layer.textureSrc);
-          const ext = getExtFromMime(texBlob.type, 'png');
-          const assetPath = `assets/textures/${layer.id}.${ext}`;
-          zip.file(assetPath, texBlob);
-          layer.textureAsset = assetPath;
-          delete layer.textureSrc;
-        } catch (err) {
-          console.warn('Texture pack skipped:', err);
+        if (isUserUploadedSrc(layer.textureSrc)) {
+          try {
+            const texBlob = await srcToBlob(layer.textureSrc);
+            const ext = getExtFromMime(texBlob.type, 'png');
+            const assetPath = `assets/textures/${layer.id}.${ext}`;
+            zip.file(assetPath, texBlob);
+            layer.textureAsset = assetPath;
+            delete layer.textureSrc;
+          } catch (err) {
+            console.warn('Texture pack skipped:', err);
+          }
+        } else {
+          layer.textureSrc = toAppSourcePath(layer.textureSrc);
+          delete layer.textureAsset;
         }
       }
       if (layer.font && layer.font !== 'sans-serif') {
@@ -100,11 +174,10 @@ export async function createAdpBlob({
     }
   }
 
-  // ৩. ব্যবহৃত ফন্টগুলো assets/fonts-এ প্যাক করা
   let fontIdx = 0;
   for (const fontName of usedFonts) {
     try {
-      const fontData = await getFontBinaryForAdp(fontName);
+      const fontData = await getFontBinaryForAdp(fontName, { onlyUser: true });
       if (fontData && fontData.buffer) {
         fontIdx += 1;
         const safeBase =
@@ -114,18 +187,24 @@ export async function createAdpBlob({
         const assetPath = `assets/fonts/${safeBase}_${fontIdx}.${ext}`;
         zip.file(assetPath, fontData.buffer);
         fontAssets.push({ name: fontName, ext, asset: assetPath });
+      } else {
+        const libFont = libFonts.find((f) => f.name === fontName);
+        if (libFont) {
+          appFontSources.push({
+            name: fontName,
+            src: libFont.url ? toAppSourcePath(libFont.url) : null
+          });
+        }
       }
     } catch (err) {
       console.warn('Font pack skipped:', fontName, err);
     }
   }
 
-  // ৪. থাম্বনাইল প্যাক করা
   if (thumbnailBlob) {
     zip.file('thumbnail.png', thumbnailBlob);
   }
 
-  // ৫. মূল প্রজেক্ট ডেটা (project.json)
   const projectData = {
     format: 'adp',
     version: 2,
@@ -136,12 +215,12 @@ export async function createAdpBlob({
     },
     bg: cleanBg,
     layers: cleanLayers,
-    fontAssets
+    fontAssets,
+    ...(appFontSources.length > 0 ? { appFontSources } : {})
   };
 
   zip.file('project.json', JSON.stringify(projectData, null, 2));
 
-  // মোবাইল ব্রাউজারে .zip হয়ে যাওয়া আটকাতে application/octet-stream ব্যবহার
   const buffer = await zip.generateAsync({
     type: 'arraybuffer',
     compression: 'DEFLATE',
@@ -151,7 +230,6 @@ export async function createAdpBlob({
   return new Blob([buffer], { type: 'application/octet-stream' });
 }
 
-// .adp ফাইলের ভেতর থেকে শুধু thumbnail ও title বের করা (কার্ডে দেখানোর জন্য)
 export async function extractAdpPreview(fileOrBlob) {
   const zip = await JSZip.loadAsync(fileOrBlob);
   let title = null;
@@ -178,18 +256,16 @@ export async function extractAdpPreview(fileOrBlob) {
   return { title, thumbnail };
 }
 
-// .adp (ZIP) ফাইল আনজিপ করে প্রজেক্ট ও ফন্ট রিস্টোর করা
 export async function parseAdpFile(fileOrBlob) {
   const zip = await JSZip.loadAsync(fileOrBlob);
   const projectFile = zip.file('project.json');
   if (!projectFile) {
-    throw new Error('সঠিক .adp ফাইল নয় (project.json পাওয়া যায়নি)');
+    throw new Error('Invalid .adp file (project.json not found)');
   }
 
   const projectData = JSON.parse(await projectFile.async('string'));
   const restoredBg = { ...(projectData.bg || {}) };
 
-  // ১. ব্যাকগ্রাউন্ড ইমেজ রিস্টোর
   if (restoredBg.imageAsset) {
     const bgZipFile = zip.file(restoredBg.imageAsset);
     if (bgZipFile) {
@@ -199,7 +275,6 @@ export async function parseAdpFile(fileOrBlob) {
     delete restoredBg.imageAsset;
   }
 
-  // ২. স্টিকার/ইমেজ (এবং rawSrc) ও টেক্সচার রিস্টোর
   const restoredLayers = await Promise.all(
     (projectData.layers || []).map(async (layer) => {
       const copy = { ...layer };
@@ -227,11 +302,18 @@ export async function parseAdpFile(fileOrBlob) {
         }
         delete copy.textureAsset;
       }
+      if (copy.maskImageAsset) {
+        const maskFile = zip.file(copy.maskImageAsset);
+        if (maskFile) {
+          const blob = await maskFile.async('blob');
+          copy.maskImageSrc = URL.createObjectURL(blob);
+        }
+        delete copy.maskImageAsset;
+      }
       return copy;
     })
   );
 
-  // ৩. প্যাকেজের ভেতর থাকা ফন্ট সেশনে রেজিস্টার করা (v2 ও v1 উভয় সাপোর্ট)
   const loadedPaths = new Set();
   if (Array.isArray(projectData.fontAssets)) {
     for (const meta of projectData.fontAssets) {

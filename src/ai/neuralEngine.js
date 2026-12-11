@@ -1,11 +1,18 @@
 import { getFontDnaCatalog } from './fontVisionAnalyzer';
-import { contrastRatioFromRgb, parseColorRgb, rgbToHex } from './visionAnalyzer';
+import {
+  contrastRatioFromRgb,
+  parseColorRgb,
+  rgbToHex,
+  sampleRegionStats
+} from './visionAnalyzer';
 import { scoreCandidatesWithUserTaste } from './userTasteEngine';
 
 const IDB_ACTOR_URL = 'indexeddb://adnans-design-actor-v13';
 const IDB_CRITIC_URL = 'indexeddb://adnans-design-critic-v13';
 const CUSTOM_SAMPLES_KEY = 'adnans_nn_actor_samples_v13';
 const CUSTOM_CRITIC_KEY = 'adnans_nn_critic_samples_v13';
+const REMOTE_SYNC_AT_KEY = 'adnans_nn_remote_sync_at_v13';
+const LOCAL_EDIT_AT_KEY = 'adnans_nn_local_edit_at_v13';
 
 const SPATIAL_DIM = 96;
 const META_DIM = 16;
@@ -42,6 +49,30 @@ let cachedCritic = null;
 
 function clamp(v, min = 0, max = 1) {
   return Math.max(min, Math.min(max, v));
+}
+
+export function getSyncTimestamps() {
+  try {
+    return {
+      remoteSyncAt: Number(localStorage.getItem(REMOTE_SYNC_AT_KEY) || 0),
+      localEditAt: Number(localStorage.getItem(LOCAL_EDIT_AT_KEY) || 0)
+    };
+  } catch {
+    return { remoteSyncAt: 0, localEditAt: 0 };
+  }
+}
+
+function markLocalTrainingEdited(ts = Date.now()) {
+  try {
+    localStorage.setItem(LOCAL_EDIT_AT_KEY, String(ts));
+  } catch {}
+}
+
+function markRemoteSyncedAt(ts = Date.now()) {
+  try {
+    localStorage.setItem(REMOTE_SYNC_AT_KEY, String(ts));
+    localStorage.setItem(LOCAL_EDIT_AT_KEY, String(ts));
+  } catch {}
 }
 
 function encodeAlignOneHot(align) {
@@ -89,37 +120,36 @@ function cosineSim(a, b, start, end) {
   return denom > 1e-8 ? dot / denom : 0;
 }
 
-function sampleVisionCell(vision, xNorm, yNorm) {
-  if (vision?.calmGrid64?.length === 64) {
-    const gx8 = Math.min(7, Math.max(0, Math.floor(clamp(xNorm) * 8)));
-    const gy8 = Math.min(7, Math.max(0, Math.floor(clamp(yNorm) * 8)));
-    const cell8 = vision.calmGrid64[gy8 * 8 + gx8];
-    if (cell8) return cell8;
-  }
-  const gx = Math.min(3, Math.max(0, Math.floor(clamp(xNorm) * 4)));
-  const gy = Math.min(3, Math.max(0, Math.floor(clamp(yNorm) * 4)));
-  const cell = vision?.calmGrid16?.[gy * 4 + gx];
-  if (cell) return cell;
-  return { r: 20, g: 26, b: 40, lum: vision?.avgLum ?? 0.15, calm: 0.8 };
-}
-
-function enforceDesignPhysics(out, vision) {
+function enforceDesignPhysics(out, vision, isTrained = false) {
   const fixed = [...out];
 
-  const fixColorAt = (xNorm, yNorm, rIdx, gIdx, bIdx, cardOnIdx, cardRIdx, cardAIdx, shadowIdx, strokeIdx) => {
-    const cell = sampleVisionCell(vision, xNorm, yNorm);
+  const fixRegionColor = (
+    xNorm,
+    yNorm,
+    wNorm,
+    hNorm,
+    rIdx,
+    gIdx,
+    bIdx,
+    cardOnIdx,
+    cardRIdx,
+    cardAIdx,
+    shadowIdx,
+    strokeIdx
+  ) => {
+    const reg = sampleRegionStats(vision, xNorm, yNorm, wNorm, hNorm);
     const hasCard = cardOnIdx !== null && fixed[cardOnIdx] >= 0.55;
-    let surfaceRgb = { r: cell.r, g: cell.g, b: cell.b };
+    let surfaceRgb = { r: reg.r, g: reg.g, b: reg.b };
 
     if (hasCard && cardRIdx !== null) {
-      const ca = clamp(fixed[cardAIdx], 0.35, 0.92);
+      const ca = clamp(fixed[cardAIdx], 0.38, 0.92);
       const cr = fixed[cardRIdx] * 255;
       const cg = fixed[cardRIdx + 1] * 255;
       const cb = fixed[cardRIdx + 2] * 255;
       surfaceRgb = {
-        r: cell.r * (1 - ca) + cr * ca,
-        g: cell.g * (1 - ca) + cg * ca,
-        b: cell.b * (1 - ca) + cb * ca
+        r: reg.r * (1 - ca) + cr * ca,
+        g: reg.g * (1 - ca) + cg * ca,
+        b: reg.b * (1 - ca) + cb * ca
       };
     }
 
@@ -129,31 +159,39 @@ function enforceDesignPhysics(out, vision) {
       b: Math.round(fixed[bIdx] * 255)
     };
     const cr = contrastRatioFromRgb(txtRgb, surfaceRgb);
-    const isCellDark = cell.lum < 0.48;
+    const surfLum = (0.2126 * surfaceRgb.r + 0.7152 * surfaceRgb.g + 0.0722 * surfaceRgb.b) / 255;
+    const isSurfaceDark = (hasCard ? surfLum : reg.lum) < 0.48;
 
-    if (cr < 4.2) {
-      if (hasCard && cardRIdx !== null) {
-        const cardLum = (fixed[cardRIdx] * 0.2126 + fixed[cardRIdx + 1] * 0.7152 + fixed[cardRIdx + 2] * 0.0722);
-        if (cardLum < 0.45) {
-          fixed[rIdx] = 0.97;
-          fixed[gIdx] = 0.98;
+    if (isTrained) {
+      if (cr < 1.65 && shadowIdx !== null) {
+        fixed[shadowIdx] = Math.max(fixed[shadowIdx], 0.85);
+      }
+      if (cr < 1.3) {
+        if (isSurfaceDark) {
+          fixed[rIdx] = 0.96;
+          fixed[gIdx] = 0.97;
           fixed[bIdx] = 0.99;
         } else {
-          fixed[rIdx] = 0.06;
-          fixed[gIdx] = 0.09;
+          fixed[rIdx] = 0.07;
+          fixed[gIdx] = 0.1;
           fixed[bIdx] = 0.16;
         }
-      } else if (isCellDark) {
+      }
+      return;
+    }
+
+    if (cr < 4.5) {
+      if (isSurfaceDark) {
         fixed[rIdx] = 0.97;
         fixed[gIdx] = 0.98;
         fixed[bIdx] = 0.99;
-        if (shadowIdx !== null) fixed[shadowIdx] = Math.max(fixed[shadowIdx], 0.85);
+        if (shadowIdx !== null) fixed[shadowIdx] = Math.max(fixed[shadowIdx], 0.88);
       } else {
         fixed[rIdx] = 0.06;
         fixed[gIdx] = 0.09;
         fixed[bIdx] = 0.16;
-        if (shadowIdx !== null && cell.calm < 0.6) {
-          fixed[strokeIdx] = Math.max(fixed[strokeIdx], 0.65);
+        if (strokeIdx !== null && reg.minCalm < 0.58) {
+          fixed[strokeIdx] = Math.max(fixed[strokeIdx], 0.7);
           fixed[strokeIdx + 2] = 0.97;
           fixed[strokeIdx + 3] = 0.98;
           fixed[strokeIdx + 4] = 0.99;
@@ -161,51 +199,82 @@ function enforceDesignPhysics(out, vision) {
       }
     }
 
-    if (!hasCard && cell.calm < 0.52 && shadowIdx !== null) {
-      fixed[shadowIdx] = Math.max(fixed[shadowIdx], 0.82);
+    if (!hasCard && (reg.minCalm < 0.52 || reg.lumSpread > 0.34)) {
+      if (shadowIdx !== null) {
+        fixed[shadowIdx] = Math.max(fixed[shadowIdx], 0.86);
+      }
     }
   };
 
-  fixColorAt(fixed[0], fixed[1], 9, 10, 11, 16, 17, 20, 27, 32);
-  fixColorAt(fixed[37], fixed[38], 45, 46, 47, 48, 17, 20, null, null);
+  const hW = 0.2 + clamp(fixed[5]) * 0.7;
+  const sW = 0.2 + clamp(fixed[42]) * 0.68;
+
+  fixRegionColor(fixed[0], fixed[1], hW, 0.22, 9, 10, 11, 16, 17, 20, 27, 32);
+  fixRegionColor(fixed[37], fixed[38], sW, 0.16, 45, 46, 47, 48, 17, 20, null, null);
 
   return fixed;
 }
 
-function scoreCandidatePhysics(vec, vision, hasSub) {
-  let score = 0.5;
-  const hCell = sampleVisionCell(vision, vec[0], vec[1]);
-  const hasCard = vec[16] >= 0.55;
-  const hasStroke = vec[32] >= 0.55;
-  score += (hCell.calm - 0.5) * (hasCard || hasStroke ? 0.18 : 0.48);
+function boxOverlapArea(ax, ay, ahw, ahh, bx, by, bhw, bhh) {
+  const ox = Math.max(0, Math.min(ax + ahw, bx + bhw) - Math.max(ax - ahw, bx - bhw));
+  const oy = Math.max(0, Math.min(ay + ahh, by + bhh) - Math.max(ay - ahh, by - bhh));
+  return ox * oy;
+}
+
+function scoreTrainedSafety(vec, hasSub) {
+  let score = 0.6;
+  const hx = vec[0] * 100;
+  const hy = vec[1] * 100;
+  const hHalfW = (0.2 + clamp(vec[5]) * 0.7) * 40;
+  if (hx < 8 || hx > 92 || hy < 6 || hy > 94) score -= 0.25;
 
   if (hasSub) {
-    const sCell = sampleVisionCell(vision, vec[37], vec[38]);
-    score += (sCell.calm - 0.5) * 0.25;
-    const dx = Math.abs(vec[0] - vec[37]);
-    const dy = Math.abs(vec[1] - vec[38]);
-    if (dx < 0.35 && dy < 0.11) {
-      score -= 0.4;
+    const sx = vec[37] * 100;
+    const sy = vec[38] * 100;
+    const sHalfW = (0.2 + clamp(vec[42]) * 0.68) * 38;
+    if (boxOverlapArea(hx, hy, hHalfW, 9, sx, sy, sHalfW, 7) > 28) {
+      score -= 0.45;
+    }
+  }
+  return score;
+}
+
+function scoreUntrainedPhysics(vec, vision, hasSub) {
+  let score = 0.55;
+  const hx = vec[0] * 100;
+  const hy = vec[1] * 100;
+  const hW = 0.2 + clamp(vec[5]) * 0.7;
+  const hReg = sampleRegionStats(vision, vec[0], vec[1], hW, 0.22);
+  const hasCard = vec[16] >= 0.55;
+  const hasStroke = vec[32] >= 0.55;
+
+  score += (hReg.avgCalm - 0.5) * (hasCard || hasStroke ? 0.16 : 0.48);
+  score -= hReg.lumSpread * (hasCard ? 0.05 : 0.28);
+
+  const hHalfW = hW * 42;
+  if (hasSub) {
+    const sx = vec[37] * 100;
+    const sy = vec[38] * 100;
+    const sW = 0.2 + clamp(vec[42]) * 0.68;
+    const sReg = sampleRegionStats(vision, vec[37], vec[38], sW, 0.16);
+    score += (sReg.avgCalm - 0.5) * 0.26;
+
+    if (boxOverlapArea(hx, hy, hHalfW, 10, sx, sy, sW * 40, 8) > 25) {
+      score -= 0.48;
     }
   }
 
   for (const ob of vision?.obstacles || []) {
-    const distH = Math.hypot(vec[0] * 100 - ob.x, vec[1] * 100 - ob.y);
-    if (distH < Math.max(14, (ob.wPct + ob.hPct) * 0.35)) {
-      score -= 0.35;
-    }
-    if (hasSub) {
-      const distS = Math.hypot(vec[37] * 100 - ob.x, vec[38] * 100 - ob.y);
-      if (distS < Math.max(12, (ob.wPct + ob.hPct) * 0.3)) {
-        score -= 0.25;
-      }
-    }
+    const obHw = (ob.wPct || 22) / 2;
+    const obHh = (ob.hPct || 22) / 2;
+    const hArea = boxOverlapArea(hx, hy, hHalfW, 10, ob.x, ob.y, obHw, obHh);
+    if (hArea > 18) score -= Math.min(0.6, hArea / 220);
   }
 
   return score;
 }
 
-function buildArchetypeCandidates(vision, layers = []) {
+function buildUntrainedFallbacks(vision, layers = []) {
   const texts = layers.filter((l) => l.visible !== false && l.type === 'text').sort((a, b) => a.y - b.y);
   const headText = (texts[0]?.text || '').trim();
   const hasSub = texts.length >= 2;
@@ -224,7 +293,7 @@ function buildArchetypeCandidates(vision, layers = []) {
 
   const makeVec = ({
     hx = 0.5, hy = 0.45, hAlign = 'center', hW = 0.72, hSz = baseSize, hLh = 0.35, hLs = 0.16,
-    hRgb = crisp, useGrad = 0.08, g2Rgb = warm, cardOn = 0.08, cardRgb = darkInk, cardA = 0.62,
+    hRgb = crisp, useGrad = 0.08, g2Rgb = warm, cardOn = 0.08, cardRgb = darkInk, cardA = 0.64,
     fStyle = [0.6, 0.5, 0.15, 0.4], bold = 0.9, italic = 0.08,
     shOn = 0.85, shBlur = 0.42, shRgb = { r: 0, g: 0, b: 0 },
     stOn = 0.08, stW = 0.3, stRgb = darkInk,
@@ -260,50 +329,13 @@ function buildArchetypeCandidates(vision, layers = []) {
   const cX = clamp(calm.x / 100, 0.24, 0.76);
   const cSubY = cY > 0.68 ? cY - 0.16 : cY + 0.16;
 
-  const list = [
-    makeVec({
-      hx: cX, hy: cY, hAlign: calmAlign, sx: cX, sy: cSubY, sAlign: calmAlign,
-      hRgb: crisp, sRgb: warm, shOn: 0.88, vig: 0.55
-    }),
-    makeVec({
-      hx: 0.5, hy: hasSub ? 0.68 : 0.76, sx: 0.5, sy: 0.83,
-      hSz: isLong ? 0.24 : 0.58, hRgb: lightInk, sRgb: warm,
-      shOn: 0.92, shBlur: 0.5, vig: 0.82
-    }),
-    makeVec({
-      hx: 0.5, hy: 0.24, sx: 0.5, sy: 0.39,
-      hSz: isLong ? 0.2 : 0.45, hLs: 0.32, hRgb: crisp, sRgb: crisp,
-      fStyle: [0.35, 0.55, 0.25, 0.4], vig: 0.32
-    }),
-    makeVec({
-      hx: 0.5, hy: hasSub ? 0.42 : 0.5, sx: 0.5, sy: 0.61,
-      cardOn: 0.92, cardRgb: isDark ? darkInk : lightInk, cardA: 0.68,
-      hRgb: isDark ? lightInk : darkInk, sRgb: vibrant,
-      shOn: 0.1, sCard: 0.1, vig: 0.42
-    }),
-    makeVec({
-      hx: 0.5, hy: hasSub ? 0.42 : 0.5, sx: 0.5, sy: 0.6,
-      hSz: isLong ? 0.26 : 0.68, hRgb: warm, useGrad: 0.92, g2Rgb: vibrant,
-      stOn: 0.9, stW: 0.42, stRgb: darkInk, shOn: 0.9, vig: 0.68
-    }),
-    makeVec({
-      hx: 0.36, hy: hasSub ? 0.34 : 0.4, hAlign: 'left', hW: 0.62,
-      sx: 0.36, sy: 0.52, sAlign: 'left',
-      hRgb: crisp, sRgb: vibrant, fStyle: [0.5, 0.48, 0.35, 0.45], vig: 0.5
-    }),
-    makeVec({
-      hx: 0.5, hy: hasSub ? 0.43 : 0.5, sx: 0.5, sy: 0.6,
-      hRgb: lightInk, shOn: 0.95, shBlur: 0.72, shRgb: vibrant,
-      sRgb: lightInk, vig: 0.72
-    }),
-    makeVec({
-      hx: 0.5, hy: hasSub ? 0.41 : 0.49, sx: 0.5, sy: 0.59,
-      hLh: 0.52, hRgb: crisp, sRgb: warm,
-      fStyle: [0.42, 0.5, 0.45, 0.55], italic: 0.75, shOn: 0.85, vig: 0.52
-    })
-  ];
-
-  return list.map((v) => enforceDesignPhysics(v, vision));
+  return [
+    makeVec({ hx: cX, hy: cY, hAlign: calmAlign, sx: cX, sy: cSubY, sAlign: calmAlign, hRgb: crisp, sRgb: warm, shOn: 0.88, vig: 0.55 }),
+    makeVec({ hx: 0.5, hy: hasSub ? 0.68 : 0.76, sx: 0.5, sy: 0.83, hRgb: lightInk, sRgb: warm, vig: 0.82 }),
+    makeVec({ hx: 0.5, hy: 0.24, sx: 0.5, sy: 0.39, hRgb: crisp, sRgb: crisp, vig: 0.32 }),
+    makeVec({ hx: 0.5, hy: hasSub ? 0.42 : 0.5, sx: 0.5, sy: 0.61, cardOn: 0.92, cardRgb: isDark ? darkInk : lightInk, hRgb: isDark ? lightInk : darkInk, sRgb: vibrant, shOn: 0.1, vig: 0.42 }),
+    makeVec({ hx: 0.36, hy: hasSub ? 0.34 : 0.4, hAlign: 'left', sx: 0.36, sy: 0.52, sAlign: 'left', hRgb: crisp, sRgb: vibrant, vig: 0.5 })
+  ].map((v) => enforceDesignPhysics(v, vision, false));
 }
 
 function computeClusterAttention(xVec, customSamples = []) {
@@ -355,9 +387,47 @@ function computeClusterAttention(xVec, customSamples = []) {
   return {
     clusterOut,
     anchorOut: anchor,
-    rankedPrototypes: ranked.slice(0, 6).map((item) => item.y),
+    rankedPrototypes: ranked.slice(0, 8).map((item) => item.y),
     sampleCount: valid.length
   };
+}
+
+function buildLearnedExplorations(primaryOut, prototypes = [], vision, count = 10) {
+  const pool = [primaryOut, ...prototypes].filter(Boolean);
+  if (!pool.length) return [];
+
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const srcA = pool[i % pool.length];
+    const srcB = pool[(i + 1 + Math.floor(Math.random() * pool.length)) % pool.length];
+
+    if (pool.length >= 2 && i % 2 === 0) {
+      const vec = [...srcA];
+      const alpha = 0.3 + Math.random() * 0.4;
+      vec[0] = clamp(srcA[0] * alpha + srcB[0] * (1 - alpha), 0.08, 0.92);
+      vec[1] = clamp(srcA[1] * alpha + srcB[1] * (1 - alpha), 0.08, 0.92);
+      vec[37] = clamp(srcA[37] * alpha + srcB[37] * (1 - alpha), 0.08, 0.92);
+      vec[38] = clamp(srcA[38] * alpha + srcB[38] * (1 - alpha), 0.08, 0.92);
+      vec[6] = clamp(srcA[6] * 0.6 + srcB[6] * 0.4, 0.05, 0.95);
+      vec[43] = clamp(srcA[43] * 0.6 + srcB[43] * 0.4, 0.05, 0.95);
+
+      if (i % 4 === 2) {
+        for (let k = 9; k <= 36; k++) vec[k] = srcB[k];
+        for (let k = 45; k <= 55; k++) vec[k] = srcB[k];
+      }
+      out.push(enforceDesignPhysics(vec, vision, true));
+    } else {
+      const vec = [...srcA];
+      vec[0] = clamp(srcA[0] + (Math.random() - 0.5) * 0.14, 0.08, 0.92);
+      vec[1] = clamp(srcA[1] + (Math.random() - 0.5) * 0.18, 0.08, 0.92);
+      vec[37] = clamp(srcA[37] + (Math.random() - 0.5) * 0.14, 0.08, 0.92);
+      vec[38] = clamp(srcA[38] + (Math.random() - 0.5) * 0.18, 0.08, 0.92);
+      vec[6] = clamp(srcA[6] + (Math.random() - 0.5) * 0.1, 0.05, 0.95);
+      vec[43] = clamp(srcA[43] + (Math.random() - 0.5) * 0.08, 0.05, 0.95);
+      out.push(enforceDesignPhysics(vec, vision, true));
+    }
+  }
+  return out;
 }
 
 async function getTf() {
@@ -589,7 +659,7 @@ export function extractTargetLabelsFromDesign({ vision, layers = [], fontDnaMap,
   ];
 }
 
-function decodePredictionVector(out, criticScore = null) {
+function decodePredictionVector(out, criticScore = null, isTrained = false) {
   const headAlign = decodeAlignOneHot(out[2], out[3], out[4]);
   const subAlign = decodeAlignOneHot(out[39], out[40], out[41]);
   const cardAlpha = Number(clamp(out[20], 0.25, 0.9).toFixed(2));
@@ -598,6 +668,7 @@ function decodePredictionVector(out, criticScore = null) {
   const cardB = Math.round(out[19] * 255);
 
   return {
+    isTrained,
     rawVector: out,
     criticScore,
     headX: Number(clamp(out[0] * 100, 6, 94).toFixed(1)),
@@ -914,13 +985,13 @@ function blendActorWithCluster(nnOut, cluster) {
   const n = cluster.sampleCount;
   const cOut = cluster.clusterOut;
 
-  const geomNnW = clamp(0.22 + n / 85, 0.22, 0.68);
-  const styleNnW = clamp(0.15 + n / 110, 0.15, 0.58);
+  const geomNnW = clamp(0.28 + n / 75, 0.28, 0.78);
+  const styleNnW = clamp(0.22 + n / 90, 0.22, 0.72);
 
   return nnOut.map((v, idx) => {
     const isAlign = (idx >= 2 && idx <= 4) || (idx >= 39 && idx <= 41);
     const isColorOrFont = (idx >= 9 && idx <= 26) || (idx >= 45 && idx <= 54);
-    const w = isAlign ? 0.15 : isColorOrFont ? styleNnW : geomNnW;
+    const w = isAlign ? 0.2 : isColorOrFont ? styleNnW : geomNnW;
     return clamp(v * w + cOut[idx] * (1 - w), 0.02, 0.98);
   });
 }
@@ -928,21 +999,28 @@ function blendActorWithCluster(nnOut, cluster) {
 export async function predictDesignWithNN({ vision, layers, includeUserTaste = true }) {
   try {
     const customSamples = loadCustomSamples();
-    const archetypes = buildArchetypeCandidates(vision, layers);
     const hasSub = layers.filter((l) => l.visible !== false && l.type === 'text').length >= 2;
     const xVec = await extractFeatureVectorForDesign({ vision, layers });
 
     if (!customSamples.length) {
+      const fallbacks = buildUntrainedFallbacks(vision, layers);
+      const tf = includeUserTaste ? await getTf() : null;
+      const userScores = tf
+        ? await computeBlendedTasteScores(tf, xVec, fallbacks, { includeUserTaste })
+        : null;
+
       let bestIdx = 0;
       let bestScore = -Infinity;
-      for (let i = 0; i < archetypes.length; i++) {
-        const s = scoreCandidatePhysics(archetypes[i], vision, hasSub);
+      for (let i = 0; i < fallbacks.length; i++) {
+        const phys = scoreUntrainedPhysics(fallbacks[i], vision, hasSub);
+        const u = userScores ? userScores[i] : 0.5;
+        const s = phys * 0.65 + u * 0.55;
         if (s > bestScore) {
           bestScore = s;
           bestIdx = i;
         }
       }
-      return decodePredictionVector(archetypes[bestIdx], Number(clamp(bestScore, 0.4, 0.96).toFixed(2)));
+      return decodePredictionVector(fallbacks[bestIdx], Number(clamp(bestScore, 0.45, 0.97).toFixed(2)), false);
     }
 
     const tf = await getTf();
@@ -955,15 +1033,14 @@ export async function predictDesignWithNN({ vision, layers, includeUserTaste = t
     });
 
     const cluster = computeClusterAttention(xVec, customSamples);
-    const primaryOut = enforceDesignPhysics(blendActorWithCluster(nnOut, cluster), vision);
+    const primaryOut = enforceDesignPhysics(blendActorWithCluster(nnOut, cluster), vision, true);
 
     const candidates = [primaryOut];
     if (cluster?.rankedPrototypes?.length) {
-      for (const proto of cluster.rankedPrototypes.slice(0, 3)) {
-        candidates.push(enforceDesignPhysics(proto, vision));
+      for (const proto of cluster.rankedPrototypes.slice(0, 4)) {
+        candidates.push(enforceDesignPhysics(proto, vision, true));
       }
     }
-    candidates.push(...archetypes.slice(0, 3));
 
     const blendedScores = await computeBlendedTasteScores(tf, xVec, candidates, {
       includeUserTaste
@@ -972,18 +1049,18 @@ export async function predictDesignWithNN({ vision, layers, includeUserTaste = t
     let bestIdx = 0;
     let bestScore = -Infinity;
     for (let i = 0; i < candidates.length; i++) {
-      const phys = scoreCandidatePhysics(candidates[i], vision, hasSub);
-      const taste = blendedScores ? blendedScores[i] : 0.6;
-      const nnBonus = i === 0 ? 0.12 : 0;
-      const total = taste * 0.7 + phys * 0.55 + nnBonus;
+      const safety = scoreTrainedSafety(candidates[i], hasSub);
+      const taste = blendedScores ? blendedScores[i] : 0.65;
+      const nnBonus = i === 0 ? 0.14 : 0;
+      const total = taste * 0.88 + safety * 0.22 + nnBonus;
       if (total > bestScore) {
         bestScore = total;
         bestIdx = i;
       }
     }
 
-    const displayScore = blendedScores ? blendedScores[bestIdx] : clamp(bestScore, 0.45, 0.98);
-    return decodePredictionVector(candidates[bestIdx], Number(displayScore.toFixed(3)));
+    const displayScore = blendedScores ? blendedScores[bestIdx] : clamp(bestScore, 0.5, 0.98);
+    return decodePredictionVector(candidates[bestIdx], Number(displayScore.toFixed(3)), true);
   } catch {
     return null;
   }
@@ -998,12 +1075,12 @@ export async function generateExploratoryPrediction({
   const customSamples = loadCustomSamples();
   const hasSub = layers.filter((l) => l.visible !== false && l.type === 'text').length >= 2;
   const xVec = await extractFeatureVectorForDesign({ vision, layers });
-  const archetypes = buildArchetypeCandidates(vision, layers);
-  const candidates = [...archetypes];
-
   const tf = await getTf();
 
-  if (customSamples.length > 0) {
+  const isTrained = customSamples.length > 0;
+  let candidates = [];
+
+  if (isTrained) {
     const actor = await ensureActorModel();
     const nnOut = tf.tidy(() => {
       const inp = tf.tensor2d([xVec], [1, INPUT_DIM]);
@@ -1011,32 +1088,19 @@ export async function generateExploratoryPrediction({
       return Array.from(pred.dataSync());
     });
     const cluster = computeClusterAttention(xVec, customSamples);
-    const primaryOut = blendActorWithCluster(nnOut, cluster);
-    candidates.unshift(enforceDesignPhysics(primaryOut, vision));
+    const primaryOut = enforceDesignPhysics(blendActorWithCluster(nnOut, cluster), vision, true);
+    const protos = (cluster?.rankedPrototypes || []).map((p) => enforceDesignPhysics(p, vision, true));
 
-    if (cluster?.rankedPrototypes?.length) {
-      for (const p of cluster.rankedPrototypes.slice(0, 4)) {
-        candidates.push(enforceDesignPhysics(p, vision));
-      }
-    }
-
-    const basePool = [primaryOut, ...(cluster?.rankedPrototypes?.slice(0, 2) || [])];
-    for (let t = 0; t < 8; t++) {
-      const src = basePool[t % basePool.length];
+    candidates.push(primaryOut, ...protos);
+    candidates.push(...buildLearnedExplorations(primaryOut, protos, vision, 10));
+  } else {
+    candidates = buildUntrainedFallbacks(vision, layers);
+    for (let t = 0; t < 4; t++) {
+      const src = candidates[t % candidates.length];
       const vec = [...src];
-      vec[0] = clamp(src[0] + (Math.random() - 0.5) * 0.26, 0.12, 0.88);
-      vec[1] = clamp(src[1] + (Math.random() - 0.5) * 0.34, 0.1, 0.88);
-      vec[37] = clamp(src[37] + (Math.random() - 0.5) * 0.24, 0.12, 0.88);
-      vec[38] = clamp(src[38] + (Math.random() - 0.5) * 0.32, 0.12, 0.9);
-      vec[6] = clamp(src[6] + (Math.random() - 0.5) * 0.18, 0.12, 0.88);
-      vec[43] = clamp(src[43] + (Math.random() - 0.5) * 0.16, 0.1, 0.85);
-      if (t % 3 === 1) {
-        vec[16] = src[16] >= 0.55 ? 0.08 : 0.9;
-      }
-      if (t % 3 === 2) {
-        vec[32] = src[32] >= 0.55 ? 0.08 : 0.88;
-      }
-      candidates.push(enforceDesignPhysics(vec, vision));
+      vec[0] = clamp(src[0] + (Math.random() - 0.5) * 0.24, 0.15, 0.85);
+      vec[1] = clamp(src[1] + (Math.random() - 0.5) * 0.3, 0.14, 0.86);
+      candidates.push(enforceDesignPhysics(vec, vision, false));
     }
   }
 
@@ -1052,7 +1116,7 @@ export async function generateExploratoryPrediction({
     let minDist = 1.5;
     if (rejectedVectors.length > 0) {
       minDist = Infinity;
-      for (const rejItem of rejectedVectors.slice(-12)) {
+      for (const rejItem of rejectedVectors.slice(-14)) {
         const rej = Array.isArray(rejItem) ? rejItem : rejItem?.rawVector;
         if (!Array.isArray(rej) || rej.length !== vec.length) continue;
         let d = 0;
@@ -1065,11 +1129,13 @@ export async function generateExploratoryPrediction({
       if (!Number.isFinite(minDist)) minDist = 1.5;
     }
 
-    const phys = scoreCandidatePhysics(vec, vision, hasSub);
-    const tScore = tasteScores ? tasteScores[i] : 0.55;
+    const baseCheck = isTrained
+      ? scoreTrainedSafety(vec, hasSub)
+      : scoreUntrainedPhysics(vec, vision, hasSub);
+    const tScore = tasteScores ? tasteScores[i] : 0.58;
     const novelty = Math.min(2.2, minDist);
     const jitter = Math.random() * 0.06;
-    const combined = (tasteScores ? tScore * 1.4 : 0) + phys * 0.8 + novelty * 0.95 + jitter;
+    const combined = (tasteScores ? tScore * 1.45 : 0) + baseCheck * 0.45 + novelty * 1.0 + jitter;
     if (combined > bestScore) {
       bestScore = combined;
       bestIdx = i;
@@ -1078,9 +1144,9 @@ export async function generateExploratoryPrediction({
 
   const finalScore = tasteScores
     ? Number(tasteScores[bestIdx].toFixed(3))
-    : Number(clamp(0.65 + scoreCandidatePhysics(candidates[bestIdx], vision, hasSub) * 0.25, 0.5, 0.96).toFixed(2));
+    : Number(clamp(0.65 + (isTrained ? scoreTrainedSafety(candidates[bestIdx], hasSub) : scoreUntrainedPhysics(candidates[bestIdx], vision, hasSub)) * 0.25, 0.5, 0.96).toFixed(2));
 
-  return decodePredictionVector(candidates[bestIdx], finalScore);
+  return decodePredictionVector(candidates[bestIdx], finalScore, isTrained);
 }
 
 async function retrainOwnerModels(tf, custom, criticSamples) {
@@ -1134,6 +1200,7 @@ export async function trainNeuralWithCurrentDesign({ vision, layers, bgConfig })
   const criticSamples = loadCriticSamples();
   criticSamples.push({ x, y, score: 1, at: now });
   saveCriticSamples(criticSamples);
+  markLocalTrainingEdited(now);
 
   let loss = 0;
   if (custom.length <= 35) {
@@ -1168,9 +1235,11 @@ export async function rejectDesignForCritic({ vision, layers, rawVector }) {
   const critic = await ensureCriticModel();
   const x = await extractFeatureVectorForDesign({ vision, layers });
 
+  const now = Date.now();
   const criticSamples = loadCriticSamples();
-  criticSamples.push({ x, y: rawVector, score: 0, at: Date.now() });
+  criticSamples.push({ x, y: rawVector, score: 0, at: now });
   saveCriticSamples(criticSamples);
+  markLocalTrainingEdited(now);
 
   if (criticSamples.length >= 2) {
     await trainCriticOnSamples(tf, critic, criticSamples);
@@ -1204,6 +1273,7 @@ export async function undoLastNeuralSample() {
     }
   }
   saveCriticSamples(criticSamples);
+  markLocalTrainingEdited();
 
   const loss = await retrainOwnerModels(tf, custom, criticSamples);
   return {
@@ -1221,7 +1291,7 @@ export function getOwnerDatasetPayload() {
   };
 }
 
-export async function applyOwnerDatasetFromRemote(remoteData) {
+export async function applyOwnerDatasetFromRemote(remoteData, { remoteUpdatedAt = null } = {}) {
   const list = Array.isArray(remoteData) ? remoteData : remoteData?.samples;
   if (!Array.isArray(list)) {
     throw new Error('Invalid AI dataset format');
@@ -1247,6 +1317,9 @@ export async function applyOwnerDatasetFromRemote(remoteData) {
 
   saveCustomSamples(valid);
   saveCriticSamples(validCritic);
+
+  const syncTs = Number(remoteUpdatedAt || remoteData?.updatedAt || Date.now());
+  markRemoteSyncedAt(syncTs);
 
   const tf = await getTf();
   const loss = await retrainOwnerModels(tf, valid, validCritic);
@@ -1287,6 +1360,7 @@ export async function deleteOwnerSampleAt(index) {
     if (cIdx >= 0) criticSamples.splice(cIdx, 1);
   }
   saveCriticSamples(criticSamples);
+  markLocalTrainingEdited();
 
   const tf = await getTf();
   const loss = await retrainOwnerModels(tf, custom, criticSamples);
@@ -1312,7 +1386,9 @@ export function exportTrainingDatasetJson() {
 
 export async function importTrainingDatasetJson(fileText) {
   const parsed = JSON.parse(fileText);
-  return applyOwnerDatasetFromRemote(parsed);
+  const res = await applyOwnerDatasetFromRemote(parsed);
+  markLocalTrainingEdited();
+  return res;
 }
 
 export async function resetNeuralTraining() {
@@ -1320,7 +1396,9 @@ export async function resetNeuralTraining() {
   try {
     localStorage.removeItem(CUSTOM_SAMPLES_KEY);
     localStorage.removeItem(CUSTOM_CRITIC_KEY);
+    localStorage.removeItem(REMOTE_SYNC_AT_KEY);
   } catch {}
+  markLocalTrainingEdited();
   try {
     await tf.io.removeModel(IDB_ACTOR_URL);
   } catch {}

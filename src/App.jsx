@@ -1,14 +1,9 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import './App.css';
 import TopBar from './components/TopBar';
 import CanvasArea from './components/CanvasArea';
 import MiddleStrip from './components/MiddleStrip';
 import BottomNav from './components/BottomNav';
-import LayerDrawer from './components/LayerDrawer';
-import ExportModal from './components/ExportModal';
-import FullscreenModal from './components/FullscreenModal';
-import BgCropModal from './components/panels/BgCropModal';
-import DraftsModal from './components/panels/DraftsModal';
 import {
   getDefaultThemeList,
   loadDefaultAdpTheme,
@@ -16,9 +11,6 @@ import {
 } from './library/default-themes/loadThemes';
 import { getLibraryFonts, registerLibraryFonts } from './library/fonts/loadFonts';
 import { registerAllUserFonts, saveUserFont, saveUserImageAsset } from './utils/userLibrary';
-import CommunityModal from './online/CommunityModal';
-import QuotesModal from './online/QuotesModal';
-import { subscribeAuth } from './online/firebaseClient';
 import {
   canShowNativeInstall,
   isIosBrowser,
@@ -37,7 +29,6 @@ import {
   saveProjectDraft,
   subscribeDrafts
 } from './utils/projectDrafts';
-import { createFullBackupZip, restoreFullBackupZip } from './utils/backupManager';
 import { registerCanvasSampler } from './color/colorPalette';
 import { analyzeDesign } from './utils/designCoach';
 import {
@@ -52,10 +43,17 @@ import {
   saveWatermarkConfig
 } from './utils/watermark';
 
-import ShapeBuilderModal from './shapes/ShapeStudioModal';
-import WatermarkModal from './components/panels/WatermarkModal';
+const LayerDrawer = lazy(() => import('./components/LayerDrawer'));
+const ExportModal = lazy(() => import('./components/ExportModal'));
+const FullscreenModal = lazy(() => import('./components/FullscreenModal'));
+const BgCropModal = lazy(() => import('./components/panels/BgCropModal'));
+const DraftsModal = lazy(() => import('./components/panels/DraftsModal'));
+const CommunityModal = lazy(() => import('./online/CommunityModal'));
+const QuotesModal = lazy(() => import('./online/QuotesModal'));
+const ShapeBuilderModal = lazy(() => import('./shapes/ShapeStudioModal'));
+const WatermarkModal = lazy(() => import('./components/panels/WatermarkModal'));
 const DesignCoachModal = lazy(() => import('./components/DesignCoachModal'));
-import ImageEraserModal from './components/panels/ImageEraserModal';
+const ImageEraserModal = lazy(() => import('./components/panels/ImageEraserModal'));
 
 const USER_SHAPES_KEY = 'adnans_user_custom_shapes_v1';
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -176,6 +174,26 @@ const INITIAL_LAYERS = [
   }
 ];
 
+function ModalLoadingFallback() {
+  return (
+    <div className="modal-backdrop" style={{ zIndex: 250 }}>
+      <div
+        style={{
+          color: '#e2e8f0',
+          fontSize: 12,
+          fontWeight: 700,
+          background: '#1e293b',
+          padding: '8px 16px',
+          borderRadius: 999,
+          border: '1px solid rgba(255, 255, 255, 0.14)'
+        }}
+      >
+        Loading...
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const canvasRef = useRef(null);
   const galleryInputRef = useRef(null);
@@ -263,13 +281,29 @@ export default function App() {
 
   const committedRef = useRef(cloneSnap(INITIAL_BG, INITIAL_LAYERS, DEFAULT_CANVAS_SIZE));
   const skipHistoryRef = useRef(false);
+  const pendingHistoryRef = useRef(false);
   const historyTimerRef = useRef(null);
   const latestStateRef = useRef({ bgConfig: INITIAL_BG, layers: INITIAL_LAYERS, canvasSize: DEFAULT_CANVAS_SIZE });
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
 
   const selectedLayer = layers.find((l) => l.id === selectedId) || null;
   const ratio = (canvasSize.width || 1080) / (canvasSize.height || 1080);
   const previewW = ratio >= 1 ? 330 : Math.max(140, Math.round(330 * ratio));
   const previewH = ratio >= 1 ? Math.max(140, Math.round(330 / ratio)) : 330;
+
+  useEffect(() => {
+    let timer = null;
+    const unsub = subscribeToast((item) => {
+      setToast(item);
+      clearTimeout(timer);
+      timer = setTimeout(() => setToast(null), 2400);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsub();
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -285,12 +319,23 @@ export default function App() {
   useEffect(() => {
     registerLibraryFonts();
     registerAllUserFonts();
-    const unsubAuth = subscribeAuth(setOnlineUser);
     loadWatermarkConfig().then(setWatermark);
     getAllDrafts().then(setDrafts);
     const unsubDrafts = subscribeDrafts(() => {
       getAllDrafts().then(setDrafts);
     });
+
+    let unsubAuth = null;
+    let authCancelled = false;
+    const authTimer = setTimeout(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      import('./online/firebaseClient')
+        .then(({ subscribeAuth }) => {
+          if (!authCancelled) unsubAuth = subscribeAuth(setOnlineUser);
+        })
+        .catch(() => {});
+    }, 900);
+
     registerCanvasSampler(() => {
       const st = latestStateRef.current;
       const r = (st.canvasSize?.width || 1080) / (st.canvasSize?.height || 1080);
@@ -303,8 +348,11 @@ export default function App() {
         maxThumbDim: 480
       });
     });
+
     return () => {
-      unsubAuth();
+      authCancelled = true;
+      clearTimeout(authTimer);
+      unsubAuth?.();
       unsubDrafts();
       registerCanvasSampler(null);
     };
@@ -386,21 +434,34 @@ export default function App() {
       return;
     }
 
-    const currentSnap = cloneSnap(bgConfig, layers, canvasSize);
     const prevSnap = committedRef.current;
-
-    if (snapsEqual(currentSnap, prevSnap)) {
-      setHasPendingHistory(false);
+    if (
+      bgConfig === prevSnap.bgConfig &&
+      layers === prevSnap.layers &&
+      canvasSize === prevSnap.canvasSize
+    ) {
+      if (pendingHistoryRef.current) {
+        pendingHistoryRef.current = false;
+        setHasPendingHistory(false);
+      }
       return;
     }
 
     if (autoSaveEnabled) setHasAutoSavedWork(true);
-    setHasPendingHistory(true);
+    if (!pendingHistoryRef.current) {
+      pendingHistoryRef.current = true;
+      setHasPendingHistory(true);
+    }
+
     clearTimeout(historyTimerRef.current);
     historyTimerRef.current = setTimeout(() => {
-      setHistory((prev) => [...prev.slice(-30), prevSnap]);
-      setFuture([]);
-      committedRef.current = currentSnap;
+      const currentSnap = cloneSnap(bgConfig, layers, canvasSize);
+      if (!snapsEqual(currentSnap, committedRef.current)) {
+        setHistory((prev) => [...prev.slice(-30), committedRef.current]);
+        setFuture([]);
+        committedRef.current = currentSnap;
+      }
+      pendingHistoryRef.current = false;
       setHasPendingHistory(false);
     }, 300);
 
@@ -411,7 +472,7 @@ export default function App() {
     if (!autoSaveReady || !autoSaveEnabled) return;
     const timer = setTimeout(() => {
       saveAutoProject(bgConfig, layers, canvasSize);
-    }, 400);
+    }, 450);
     return () => clearTimeout(timer);
   }, [bgConfig, layers, canvasSize, autoSaveReady, autoSaveEnabled]);
 
@@ -436,36 +497,47 @@ export default function App() {
     };
   }, [autoSaveReady, autoSaveEnabled]);
 
-  const handleTabChange = (nextTab) => {
+  const handleTabChange = useCallback((nextTab) => {
     if (nextTab === 4) {
       setCommunityOpen(true);
       return;
     }
     setActiveTab(nextTab);
+    const curLayers = latestStateRef.current.layers;
+    const curSel = curLayers.find((l) => l.id === selectedIdRef.current) || null;
     if (nextTab === 1) {
-      if (!selectedLayer || selectedLayer.type !== 'text') {
-        const lastText = [...layers].reverse().find((l) => l.type === 'text' && l.visible !== false && !l.locked);
+      if (!curSel || curSel.type !== 'text') {
+        const lastText = [...curLayers].reverse().find((l) => l.type === 'text' && l.visible !== false && !l.locked);
         if (lastText) setSelectedId(lastText.id);
       }
     } else if (nextTab === 2) {
-      const isObj = selectedLayer && (selectedLayer.type === 'shape' || selectedLayer.type === 'sticker' || selectedLayer.type === 'image');
+      const isObj = curSel && (curSel.type === 'shape' || curSel.type === 'sticker' || curSel.type === 'image');
       if (!isObj) {
-        const lastObj = [...layers].reverse().find(
+        const lastObj = [...curLayers].reverse().find(
           (l) => (l.type === 'shape' || l.type === 'sticker' || l.type === 'image') && l.visible !== false && !l.locked
         );
         if (lastObj) setSelectedId(lastObj.id);
       }
     }
-  };
+  }, []);
 
-  const handleSelectLayer = (id) => {
+  const handleSelectLayer = useCallback((id) => {
     setSelectedId(id);
-    if (!id || activeTab === 4) return;
-    const target = layers.find((l) => l.id === id);
+    if (!id) return;
+    const target = latestStateRef.current.layers.find((l) => l.id === id);
     if (!target) return;
     if (target.type === 'text') setActiveTab(1);
     else if (target.type === 'shape' || target.type === 'sticker' || target.type === 'image') setActiveTab(2);
-  };
+  }, []);
+
+  const updateLayer = useCallback((id, patch) => {
+    setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  }, []);
+
+  const handleBatchUpdateLayers = useCallback((updatesMap) => {
+    if (!updatesMap) return;
+    setLayers((prev) => prev.map((l) => (updatesMap[l.id] ? { ...l, ...updatesMap[l.id] } : l)));
+  }, []);
 
   const handleOpenLayerCrop = async () => {
     if (!selectedLayer) return;
@@ -545,7 +617,7 @@ export default function App() {
 
   const requestConfirm = (opts) => setConfirmDialog(opts);
 
-  const requestDelete = (message, onConfirm) => {
+  const requestDelete = useCallback((message, onConfirm) => {
     setConfirmDialog({
       title: 'Confirm Delete',
       message,
@@ -553,7 +625,7 @@ export default function App() {
       confirmColor: '#e11d48',
       onConfirm
     });
-  };
+  }, []);
 
   const handleMergeLayers = (ids) => {
     const idSet = new Set(ids);
@@ -611,7 +683,7 @@ export default function App() {
             setSelectedId(mergedLayer.id);
             resolve(true);
           } catch (err) {
-            alert('Merge failed: ' + (err?.message || ''));
+            showToast('Merge failed: ' + (err?.message || ''), 'error');
             resolve(false);
           }
         }
@@ -650,6 +722,7 @@ export default function App() {
   const resetProjectHistoryAndZoom = (nextBg, nextLayers, nextSize) => {
     clearTimeout(historyTimerRef.current);
     skipHistoryRef.current = true;
+    pendingHistoryRef.current = false;
     committedRef.current = cloneSnap(nextBg, nextLayers, nextSize);
     setHistory([]);
     setFuture([]);
@@ -663,6 +736,7 @@ export default function App() {
     if (!recoveryData) return;
     clearTimeout(historyTimerRef.current);
     skipHistoryRef.current = true;
+    pendingHistoryRef.current = false;
     const hydrated = hydrateProjectForLiveState(recoveryData.bgConfig, recoveryData.layers);
     const nextSize = { ...(recoveryData.canvasSize || DEFAULT_CANVAS_SIZE) };
     const snap = cloneSnap(hydrated.bg, hydrated.layers, nextSize);
@@ -687,19 +761,22 @@ export default function App() {
     setAutoSaveReady(true);
   };
 
-  const handleToggleAutoSave = () => {
-    const next = !autoSaveEnabled;
-    setAutoSaveEnabled(next);
-    localStorage.setItem('adnans_autosave_pref', String(next));
-    if (!next) {
-      clearAutoProject();
-      setHasAutoSavedWork(false);
-    }
-  };
+  const handleToggleAutoSave = useCallback(() => {
+    setAutoSaveEnabled((prev) => {
+      const next = !prev;
+      localStorage.setItem('adnans_autosave_pref', String(next));
+      if (!next) {
+        clearAutoProject();
+        setHasAutoSavedWork(false);
+      }
+      return next;
+    });
+  }, []);
 
-  const handleUndo = () => {
+  const handleUndo = useCallback(() => {
     clearTimeout(historyTimerRef.current);
-    const currentSnap = cloneSnap(bgConfig, layers, canvasSize);
+    const st = latestStateRef.current;
+    const currentSnap = cloneSnap(st.bgConfig, st.layers, st.canvasSize);
 
     if (!snapsEqual(currentSnap, committedRef.current)) {
       const target = cloneSnap(
@@ -708,6 +785,7 @@ export default function App() {
         committedRef.current.canvasSize
       );
       skipHistoryRef.current = true;
+      pendingHistoryRef.current = false;
       setFuture((prev) => [...prev.slice(-30), currentSnap]);
       setLayers(target.layers);
       setBgConfig(target.bgConfig);
@@ -716,49 +794,48 @@ export default function App() {
       return;
     }
 
-    if (!history.length) return;
-    const last = cloneSnap(
-      history[history.length - 1].bgConfig,
-      history[history.length - 1].layers,
-      history[history.length - 1].canvasSize
-    );
-    skipHistoryRef.current = true;
-    committedRef.current = last;
-    setFuture((prev) => [...prev.slice(-30), currentSnap]);
-    setLayers(last.layers);
-    setBgConfig(last.bgConfig);
-    setCanvasSize(last.canvasSize);
-    setHistory((prev) => prev.slice(0, -1));
-    setHasPendingHistory(false);
-  };
+    setHistory((prev) => {
+      if (!prev.length) return prev;
+      const last = cloneSnap(
+        prev[prev.length - 1].bgConfig,
+        prev[prev.length - 1].layers,
+        prev[prev.length - 1].canvasSize
+      );
+      skipHistoryRef.current = true;
+      pendingHistoryRef.current = false;
+      committedRef.current = last;
+      setFuture((f) => [...f.slice(-30), currentSnap]);
+      setLayers(last.layers);
+      setBgConfig(last.bgConfig);
+      setCanvasSize(last.canvasSize);
+      setHasPendingHistory(false);
+      return prev.slice(0, -1);
+    });
+  }, []);
 
-  const handleRedo = () => {
-    if (!future.length) return;
+  const handleRedo = useCallback(() => {
     clearTimeout(historyTimerRef.current);
-    const currentSnap = cloneSnap(bgConfig, layers, canvasSize);
-    const next = cloneSnap(
-      future[future.length - 1].bgConfig,
-      future[future.length - 1].layers,
-      future[future.length - 1].canvasSize
-    );
-    skipHistoryRef.current = true;
-    committedRef.current = next;
-    setHistory((prev) => [...prev.slice(-30), currentSnap]);
-    setLayers(next.layers);
-    setBgConfig(next.bgConfig);
-    setCanvasSize(next.canvasSize);
-    setFuture((prev) => prev.slice(0, -1));
-    setHasPendingHistory(false);
-  };
+    const st = latestStateRef.current;
+    const currentSnap = cloneSnap(st.bgConfig, st.layers, st.canvasSize);
 
-  const updateLayer = (id, patch) => {
-    setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
-  };
-
-  const handleBatchUpdateLayers = (updatesMap) => {
-    if (!updatesMap) return;
-    setLayers((prev) => prev.map((l) => (updatesMap[l.id] ? { ...l, ...updatesMap[l.id] } : l)));
-  };
+    setFuture((prev) => {
+      if (!prev.length) return prev;
+      const next = cloneSnap(
+        prev[prev.length - 1].bgConfig,
+        prev[prev.length - 1].layers,
+        prev[prev.length - 1].canvasSize
+      );
+      skipHistoryRef.current = true;
+      pendingHistoryRef.current = false;
+      committedRef.current = next;
+      setHistory((h) => [...h.slice(-30), currentSnap]);
+      setLayers(next.layers);
+      setBgConfig(next.bgConfig);
+      setCanvasSize(next.canvasSize);
+      setHasPendingHistory(false);
+      return prev.slice(0, -1);
+    });
+  }, []);
 
   const handleCopyLayer = (id) => {
     const target = layers.find((l) => l.id === id);
@@ -875,11 +952,14 @@ export default function App() {
     }
   };
 
-  const handleOpenSaveDraft = () => {
-    const curDraft = drafts.find((d) => d.id === activeDraftId);
-    setDraftNameValue(curDraft ? curDraft.title : `Draft ${drafts.length + 1}`);
+  const handleOpenSaveDraft = useCallback(() => {
+    setDrafts((cur) => {
+      const curDraft = cur.find((d) => d.id === activeDraftId);
+      setDraftNameValue(curDraft ? curDraft.title : `Draft ${cur.length + 1}`);
+      return cur;
+    });
     setDraftNameModal(true);
-  };
+  }, [activeDraftId]);
 
   const handleConfirmSaveDraft = async (asNew = false) => {
     if (savingDraft) return;
@@ -916,7 +996,7 @@ export default function App() {
         executeOpenDraft(nextAction.data);
       }
     } catch (err) {
-      alert('Failed to save draft: ' + (err?.message || ''));
+      showToast('Failed to save draft: ' + (err?.message || ''), 'error');
     } finally {
       setSavingDraft(false);
     }
@@ -969,25 +1049,28 @@ export default function App() {
     });
   };
 
-  const handleAddText = () => {
+  const handleAddText = useCallback(() => {
     setGroupIds([]);
-    const newLayer = {
-      id: uid(),
-      type: 'text',
-      text: 'New text layer...',
-      font: getDefaultFont(),
-      fontSize: 22,
-      color: '#f8fafc',
-      x: 50,
-      y: 50,
-      width: null,
-      shadow: true,
-      z: layers.length + 10
-    };
-    setLayers((prev) => [...prev, newLayer]);
-    setSelectedId(newLayer.id);
+    const newId = uid();
+    setLayers((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'text',
+        text: 'New text layer...',
+        font: getDefaultFont(),
+        fontSize: 22,
+        color: '#f8fafc',
+        x: 50,
+        y: 50,
+        width: null,
+        shadow: true,
+        z: prev.length + 10
+      }
+    ]);
+    setSelectedId(newId);
     setActiveTab(1);
-  };
+  }, []);
 
   const handleAddShape = (shapeId) => {
     setGroupIds([]);
@@ -1079,59 +1162,67 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = () => {
       setGroupIds([]);
-      const newLayer = {
-        id: uid(),
-        type: mediaType,
-        label: mediaType === 'sticker' ? 'Sticker' : 'Photo Layer',
-        src: dataUrlToBlobUrl(reader.result),
-        x: 50,
-        y: 50,
-        width: mediaType === 'sticker' ? 120 : 180,
-        opacity: 1,
-        z: layers.length + 10
-      };
-      setLayers((prev) => [...prev, newLayer]);
-      setSelectedId(newLayer.id);
+      const newId = uid();
+      setLayers((prev) => [
+        ...prev,
+        {
+          id: newId,
+          type: mediaType,
+          label: mediaType === 'sticker' ? 'Sticker' : 'Photo Layer',
+          src: dataUrlToBlobUrl(reader.result),
+          x: 50,
+          y: 50,
+          width: mediaType === 'sticker' ? 120 : 180,
+          opacity: 1,
+          z: prev.length + 10
+        }
+      ]);
+      setSelectedId(newId);
       setActiveTab(2);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
 
-  const handleFinishDrawing = ({ src, x, y, width }) => {
+  const handleFinishDrawing = useCallback(({ src, x, y, width }) => {
     const blobSrc = dataUrlToBlobUrl(src);
     setGroupIds([]);
-    const newLayer = {
-      id: uid(),
-      type: 'image',
-      label: 'Drawing',
-      src: blobSrc,
-      x,
-      y,
-      width,
-      opacity: 1,
-      z: layers.length + 10
-    };
-    setLayers((prev) => [...prev, newLayer]);
-    setSelectedId(newLayer.id);
+    const newId = uid();
+    setLayers((prev) => [
+      ...prev,
+      {
+        id: newId,
+        type: 'image',
+        label: 'Drawing',
+        src: blobSrc,
+        x,
+        y,
+        width,
+        opacity: 1,
+        z: prev.length + 10
+      }
+    ]);
+    setSelectedId(newId);
     setActiveTab(2);
     setDrawMode(false);
-  };
+  }, []);
 
-  const handleDeleteSelected = () => {
-    if (!selectedLayer) return;
+  const handleDeleteSelected = useCallback(() => {
+    const curSel = latestStateRef.current.layers.find((l) => l.id === selectedIdRef.current);
+    if (!curSel) return;
     requestDelete('Delete selected layer?', () => {
-      setLayers((prev) => prev.filter((l) => l.id !== selectedLayer.id));
+      setLayers((prev) => prev.filter((l) => l.id !== curSel.id));
       setSelectedId(null);
     });
-  };
+  }, [requestDelete]);
 
-  const handleOpenEdit = (layer = selectedLayer) => {
-    if (!layer || layer.type !== 'text') return;
-    setSelectedId(layer.id);
-    setEditValue(layer.text);
+  const handleOpenEdit = useCallback((explicitLayer = null) => {
+    const target = explicitLayer || latestStateRef.current.layers.find((l) => l.id === selectedIdRef.current);
+    if (!target || target.type !== 'text') return;
+    setSelectedId(target.id);
+    setEditValue(target.text);
     setEditModal(true);
-  };
+  }, []);
 
   const handleSaveEdit = () => {
     if (selectedId) {
@@ -1157,13 +1248,13 @@ export default function App() {
     e.target.value = '';
   };
 
-  const handleOpenSaveModal = () => {
+  const handleOpenSaveModal = useCallback(() => {
     setExportName(`Adnans-Diary-${Date.now()}`);
     setExportFormat('png');
     setExportScale(1);
     setExportQuality(0.92);
     setExportModal(true);
-  };
+  }, []);
 
   const handleConfirmSaveImage = async () => {
     if (exporting) return;
@@ -1196,18 +1287,18 @@ export default function App() {
       setExportModal(false);
       showToast('Image saved to device', 'success');
     } catch (err) {
-      alert('Failed to save image: ' + (err?.message || ''));
+      showToast('Failed to save image: ' + (err?.message || ''), 'error');
     } finally {
       setExporting(false);
     }
   };
 
-  const handleExportAdp = () => {
+  const handleExportAdp = useCallback(() => {
     setAdpNameDraft(`theme-${Date.now()}`);
     return new Promise((resolve) => {
       setAdpNameModal({ resolve });
     });
-  };
+  }, []);
 
   const confirmExportAdp = async () => {
     if (!adpNameModal) return;
@@ -1243,15 +1334,15 @@ export default function App() {
       showToast('Theme (.adp) saved', 'success');
       resolve(true);
     } catch (err) {
-      alert('Export failed: ' + (err?.message || ''));
+      showToast('Export failed: ' + (err?.message || ''), 'error');
       resolve(false);
     }
   };
 
-  const handleBackupData = async () => {
-    if (backupBusy) return;
+  const handleBackupData = useCallback(async () => {
     setBackupBusy(true);
     try {
+      const { createFullBackupZip } = await import('./utils/backupManager');
       const blob = await createFullBackupZip();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1261,11 +1352,11 @@ export default function App() {
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       showToast('Backup archive saved', 'success');
     } catch (err) {
-      alert('Backup failed: ' + (err?.message || ''));
+      showToast('Backup failed: ' + (err?.message || ''), 'error');
     } finally {
       setBackupBusy(false);
     }
-  };
+  }, []);
 
   const handleRestoreFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -1279,12 +1370,13 @@ export default function App() {
       onConfirm: async () => {
         setBackupBusy(true);
         try {
+          const { restoreFullBackupZip } = await import('./utils/backupManager');
           const res = await restoreFullBackupZip(file);
           if (res?.watermark) setWatermark(res.watermark);
           if (Array.isArray(res?.customShapes)) setUserCustomShapes(res.customShapes);
           showToast('Backup restored successfully', 'success');
         } catch (err) {
-          alert('Restore failed: ' + (err?.message || ''));
+          showToast('Restore failed: ' + (err?.message || ''), 'error');
         } finally {
           setBackupBusy(false);
         }
@@ -1292,7 +1384,7 @@ export default function App() {
     });
   };
 
-  const handleInstallAction = async () => {
+  const handleInstallAction = useCallback(async () => {
     if (canShowNativeInstall()) {
       await triggerPwaInstall();
       setCanInstall(canShowNativeInstall());
@@ -1300,7 +1392,7 @@ export default function App() {
       markInstallPopupDismissed();
     }
     setInstallPopupOpen(false);
-  };
+  }, []);
 
   const handleExportCurrentThemeBlob = async (title) => {
     const thumbCanvas = await renderCanvasToElement({
@@ -1417,6 +1509,27 @@ export default function App() {
       liveWidth: canvasRef.current?.clientWidth || previewW
     });
 
+  const handleOpenShapesTab = useCallback(() => setActiveTab(2), []);
+  const handleStartDrawingMode = useCallback(() => {
+    setZoomMode(false);
+    setGroupIds([]);
+    setDrawMode(true);
+  }, []);
+  const handleCancelDrawingMode = useCallback(() => setDrawMode(false), []);
+  const handleClickGallery = useCallback(() => galleryInputRef.current?.click(), []);
+  const handleOpenQuotesModal = useCallback(() => setQuotesOpen(true), []);
+  const handleOpenCoachModal = useCallback(() => setCoachOpen(true), []);
+  const handleOpenDraftsModal = useCallback(() => setDraftsModalOpen(true), []);
+  const handleOpenFullscreen = useCallback(() => setFullscreenView(true), []);
+  const handleClickOpenAdp = useCallback(() => adpInputRef.current?.click(), []);
+  const handleClickRestore = useCallback(() => backupInputRef.current?.click(), []);
+  const handleOpenWatermarkModal = useCallback(() => setWatermarkModalOpen(true), []);
+  const handleToggleZoom = useCallback(() => setZoomMode((z) => !z), []);
+  const handleExitZoom = useCallback(() => setZoomMode(false), []);
+  const handleToggleLayersDrawer = useCallback(() => setLayersModal(true), []);
+  const handleExitGroupMove = useCallback(() => setGroupIds([]), []);
+  const handleEditFromTop = useCallback(() => handleOpenEdit(), [handleOpenEdit]);
+
   return (
     <div className="app-container">
       <input ref={galleryInputRef} type="file" accept="image/*" hidden onChange={(e) => handleAddMediaLayer(e, 'image')} />
@@ -1426,47 +1539,43 @@ export default function App() {
 
       <TopBar
         onAddText={handleAddText}
-        onAddSticker={() => setActiveTab(2)}
-        onOpenShapes={() => setActiveTab(2)}
-        onStartDrawing={() => {
-          setZoomMode(false);
-          setGroupIds([]);
-          setDrawMode(true);
-        }}
-        onAddGalleryPhoto={() => galleryInputRef.current?.click()}
-        onOpenQuotes={() => setQuotesOpen(true)}
-        onOpenCoach={() => setCoachOpen(true)}
+        onAddSticker={handleOpenShapesTab}
+        onOpenShapes={handleOpenShapesTab}
+        onStartDrawing={handleStartDrawingMode}
+        onAddGalleryPhoto={handleClickGallery}
+        onOpenQuotes={handleOpenQuotesModal}
+        onOpenCoach={handleOpenCoachModal}
         coachIssueCount={coachIssueCount}
         onExportAdp={handleExportAdp}
         onSaveImage={handleOpenSaveModal}
         onSaveDraft={handleOpenSaveDraft}
-        onOpenDrafts={() => setDraftsModalOpen(true)}
-        onFullscreenPreview={() => setFullscreenView(true)}
-        onOpenAdp={() => adpInputRef.current?.click()}
+        onOpenDrafts={handleOpenDraftsModal}
+        onFullscreenPreview={handleOpenFullscreen}
+        onOpenAdp={handleClickOpenAdp}
         onBackupData={handleBackupData}
-        onRestoreData={() => backupInputRef.current?.click()}
+        onRestoreData={handleClickRestore}
         backupBusy={backupBusy}
         autoSaveEnabled={autoSaveEnabled}
         onToggleAutoSave={handleToggleAutoSave}
         watermarkEnabled={watermark.enabled}
         canInstallApp={canInstall}
         onInstallApp={handleInstallAction}
-        onOpenWatermark={() => setWatermarkModalOpen(true)}
-        onEditSelected={() => handleOpenEdit()}
+        onOpenWatermark={handleOpenWatermarkModal}
+        onEditSelected={handleEditFromTop}
         onDeleteSelected={handleDeleteSelected}
         onUndo={handleUndo}
         canUndo={history.length > 0 || hasPendingHistory}
         onRedo={handleRedo}
         canRedo={future.length > 0}
         zoomMode={zoomMode}
-        onToggleZoomMode={() => setZoomMode((z) => !z)}
+        onToggleZoomMode={handleToggleZoom}
         isZoomed={isZoomed}
         gridOn={gridOn}
         setGridOn={setGridOn}
         magnetOn={magnetOn}
         setMagnetOn={setMagnetOn}
         layersCount={layers.length}
-        onToggleLayers={() => setLayersModal(true)}
+        onToggleLayers={handleToggleLayersDrawer}
         hasSelection={!!selectedLayer}
         canEdit={selectedLayer?.type === 'text'}
       />
@@ -1481,16 +1590,16 @@ export default function App() {
         updateLayer={updateLayer}
         onBatchUpdateLayers={handleBatchUpdateLayers}
         groupIds={groupIds}
-        onExitGroupMove={() => setGroupIds([])}
+        onExitGroupMove={handleExitGroupMove}
         onDoubleClickText={handleOpenEdit}
         gridOn={gridOn}
         magnetOn={magnetOn}
         drawMode={drawMode}
         onFinishDrawing={handleFinishDrawing}
-        onCancelDrawing={() => setDrawMode(false)}
+        onCancelDrawing={handleCancelDrawingMode}
         watermark={watermark}
         zoomMode={zoomMode}
-        onExitZoomMode={() => setZoomMode(false)}
+        onExitZoomMode={handleExitZoom}
         zoom={zoom}
         setZoom={setZoom}
         pan={pan}
@@ -1501,7 +1610,7 @@ export default function App() {
         activeTab={activeTab}
         themes={defaultThemes}
         drafts={drafts}
-        onOpenDrafts={() => setDraftsModalOpen(true)}
+        onOpenDrafts={handleOpenDraftsModal}
         onApplyTheme={handleApplyTheme}
         selectedLayer={selectedLayer}
         updateLayer={updateLayer}
@@ -1532,35 +1641,38 @@ export default function App() {
 
       <BottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
 
-      <DraftsModal
-        open={draftsModalOpen}
-        drafts={drafts}
-        onClose={() => setDraftsModalOpen(false)}
-        onSaveCurrent={handleOpenSaveDraft}
-        onOpenDraft={handleRequestOpenDraft}
-        onDeleteDraft={handleDeleteDraft}
-      />
+      <Suspense fallback={<ModalLoadingFallback />}>
+        {draftsModalOpen && (
+          <DraftsModal
+            open={draftsModalOpen}
+            drafts={drafts}
+            onClose={() => setDraftsModalOpen(false)}
+            onSaveCurrent={handleOpenSaveDraft}
+            onOpenDraft={handleRequestOpenDraft}
+            onDeleteDraft={handleDeleteDraft}
+          />
+        )}
 
-      {shapeBuilderOpen && (
-        <ShapeBuilderModal
+        {shapeBuilderOpen && (
+          <ShapeBuilderModal
             userCustomShapes={userCustomShapes}
             onClose={() => setShapeBuilderOpen(false)}
             onAddToCanvas={handleAddCustomShape}
             onSaveAndAdd={handleSaveAndAddCustomShape}
           />
-      )}
+        )}
 
-      {watermarkModalOpen && (
-        <WatermarkModal
+        {watermarkModalOpen && (
+          <WatermarkModal
             config={watermark}
             onClose={() => setWatermarkModalOpen(false)}
             onSave={handleSaveWatermark}
             onCaptureCanvasDesign={handleCaptureCanvasDesign}
           />
-      )}
+        )}
 
-      {coachOpen && (
-        <DesignCoachModal
+        {coachOpen && (
+          <DesignCoachModal
             open={coachOpen}
             onClose={() => setCoachOpen(false)}
             bgConfig={bgConfig}
@@ -1570,10 +1682,10 @@ export default function App() {
             onUpdateLayers={setLayers}
             onUpdateBg={setBgConfig}
           />
-      )}
+        )}
 
-      {layerEraserTarget && (
-        <ImageEraserModal
+        {layerEraserTarget && (
+          <ImageEraserModal
             imageSrc={layerEraserTarget.src}
             rawSrc={layerEraserTarget.rawSrc}
             onCancel={() => setLayerEraserTarget(null)}
@@ -1586,63 +1698,126 @@ export default function App() {
               setLayerEraserTarget(null);
             }}
           />
-      )}
+        )}
 
-      <ExportModal
-        open={exportModal}
-        onClose={() => setExportModal(false)}
-        canvasSize={canvasSize}
-        exportName={exportName}
-        setExportName={setExportName}
-        exportFormat={exportFormat}
-        setExportFormat={setExportFormat}
-        exportScale={exportScale}
-        setExportScale={setExportScale}
-        exportQuality={exportQuality}
-        setExportQuality={setExportQuality}
-        exporting={exporting}
-        bgTransparent={!!bgConfig.transparent}
-        onConfirm={handleConfirmSaveImage}
-      />
+        {exportModal && (
+          <ExportModal
+            open={exportModal}
+            onClose={() => setExportModal(false)}
+            canvasSize={canvasSize}
+            exportName={exportName}
+            setExportName={setExportName}
+            exportFormat={exportFormat}
+            setExportFormat={setExportFormat}
+            exportScale={exportScale}
+            setExportScale={setExportScale}
+            exportQuality={exportQuality}
+            setExportQuality={setExportQuality}
+            exporting={exporting}
+            bgTransparent={!!bgConfig.transparent}
+            onConfirm={handleConfirmSaveImage}
+          />
+        )}
 
-      {cropModalOpen && bgConfig.imageSrc && (
-        <BgCropModal
-          imageSrc={bgConfig.imageSrc}
-          canvasSize={canvasSize}
-          onCancel={() => setCropModalOpen(false)}
-          onApply={(croppedSrc, nextSize) => {
-            setBgConfig({ ...bgConfig, useImage: true, transparent: false, imageSrc: dataUrlToBlobUrl(croppedSrc) });
-            if (nextSize) setCanvasSize(nextSize);
-            setCropModalOpen(false);
-          }}
-        />
-      )}
+        {cropModalOpen && bgConfig.imageSrc && (
+          <BgCropModal
+            imageSrc={bgConfig.imageSrc}
+            canvasSize={canvasSize}
+            onCancel={() => setCropModalOpen(false)}
+            onApply={(croppedSrc, nextSize) => {
+              setBgConfig({ ...bgConfig, useImage: true, transparent: false, imageSrc: dataUrlToBlobUrl(croppedSrc) });
+              if (nextSize) setCanvasSize(nextSize);
+              setCropModalOpen(false);
+            }}
+          />
+        )}
 
-      {layerCropSrc && (
-        <BgCropModal
-          imageSrc={layerCropSrc.src}
-          onCancel={() => setLayerCropSrc(null)}
-          onApply={(croppedSrc) => {
-            const target = layers.find((l) => l.id === layerCropSrc.id);
-            if (target) {
-              const patch = {
-                src: dataUrlToBlobUrl(croppedSrc),
-                rawSrc: dataUrlToBlobUrl(croppedSrc),
-                height: null,
-                eraseColorEnabled: false
-              };
-              if (layerCropSrc.wasShape) {
-                patch.type = 'image';
-                patch.label = 'Cropped Shape';
-                patch.strokeEnabled = false;
-                patch.customShape = null;
+        {layerCropSrc && (
+          <BgCropModal
+            imageSrc={layerCropSrc.src}
+            onCancel={() => setLayerCropSrc(null)}
+            onApply={(croppedSrc) => {
+              const target = layers.find((l) => l.id === layerCropSrc.id);
+              if (target) {
+                const patch = {
+                  src: dataUrlToBlobUrl(croppedSrc),
+                  rawSrc: dataUrlToBlobUrl(croppedSrc),
+                  height: null,
+                  eraseColorEnabled: false
+                };
+                if (layerCropSrc.wasShape) {
+                  patch.type = 'image';
+                  patch.label = 'Cropped Shape';
+                  patch.strokeEnabled = false;
+                  patch.customShape = null;
+                }
+                updateLayer(target.id, patch);
               }
-              updateLayer(target.id, patch);
+              setLayerCropSrc(null);
+            }}
+          />
+        )}
+
+        {fullscreenView && (
+          <FullscreenModal
+            open={fullscreenView}
+            onClose={() => setFullscreenView(false)}
+            boxW={canvasRef.current?.clientWidth || previewW}
+            boxH={canvasRef.current?.clientHeight || previewH}
+            bgConfig={bgConfig}
+            layers={layers}
+            watermark={watermark}
+          />
+        )}
+
+        {layersModal && (
+          <LayerDrawer
+            open={layersModal}
+            onClose={() => setLayersModal(false)}
+            layers={layers}
+            selectedId={selectedId}
+            onSelectLayer={handleSelectLayer}
+            onUpdateLayer={updateLayer}
+            onEditText={handleOpenEdit}
+            onDuplicateLayer={handleCopyLayer}
+            onDeleteLayer={(l, title) =>
+              requestDelete(`Delete "${title.slice(0, 25)}"?`, () => {
+                setLayers((prev) => prev.filter((item) => item.id !== l.id));
+                if (selectedId === l.id) setSelectedId(null);
+              })
             }
-            setLayerCropSrc(null);
-          }}
-        />
-      )}
+            onReorderLayers={setLayers}
+            onMergeLayers={handleMergeLayers}
+            onStartGroupMove={(ids) => {
+              setSelectedId(null);
+              setGroupIds(ids);
+            }}
+            onMultiDelete={handleMultiDelete}
+            onMultiLock={handleMultiLock}
+            onMultiToggleVisible={handleMultiToggleVisible}
+          />
+        )}
+
+        {communityOpen && (
+          <CommunityModal
+            open={communityOpen}
+            onClose={() => setCommunityOpen(false)}
+            user={onlineUser}
+            userCustomShapes={userCustomShapes}
+            onExportCurrentThemeBlob={handleExportCurrentThemeBlob}
+            onImportCommunityAsset={handleImportCommunityAsset}
+          />
+        )}
+
+        {quotesOpen && (
+          <QuotesModal
+            open={quotesOpen}
+            onClose={() => setQuotesOpen(false)}
+            user={onlineUser}
+            onUseQuote={handleUseCommunityQuote}
+          />
+        )}
+      </Suspense>
 
       {draftNameModal && (
         <div className="modal-backdrop" style={{ zIndex: 225 }} onClick={() => { if (!savingDraft) { pendingAfterDraftRef.current = null; setDraftNameModal(false); } }}>
@@ -1837,16 +2012,6 @@ export default function App() {
         </div>
       )}
 
-      <FullscreenModal
-        open={fullscreenView}
-        onClose={() => setFullscreenView(false)}
-        boxW={canvasRef.current?.clientWidth || previewW}
-        boxH={canvasRef.current?.clientHeight || previewH}
-        bgConfig={bgConfig}
-        layers={layers}
-        watermark={watermark}
-      />
-
       {editModal && (
         <div className="modal-backdrop" onClick={() => setEditModal(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -1859,32 +2024,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      <LayerDrawer
-        open={layersModal}
-        onClose={() => setLayersModal(false)}
-        layers={layers}
-        selectedId={selectedId}
-        onSelectLayer={handleSelectLayer}
-        onUpdateLayer={updateLayer}
-        onEditText={handleOpenEdit}
-        onDuplicateLayer={handleCopyLayer}
-        onDeleteLayer={(l, title) =>
-          requestDelete(`Delete "${title.slice(0, 25)}"?`, () => {
-            setLayers((prev) => prev.filter((item) => item.id !== l.id));
-            if (selectedId === l.id) setSelectedId(null);
-          })
-        }
-        onReorderLayers={setLayers}
-        onMergeLayers={handleMergeLayers}
-        onStartGroupMove={(ids) => {
-          setSelectedId(null);
-          setGroupIds(ids);
-        }}
-        onMultiDelete={handleMultiDelete}
-        onMultiLock={handleMultiLock}
-        onMultiToggleVisible={handleMultiToggleVisible}
-      />
 
       {bootSplash !== 'gone' && (
         <div className={`boot-splash ${bootSplash === 'hiding' ? 'hiding' : ''}`}>
@@ -1978,22 +2117,6 @@ export default function App() {
           {toast.message}
         </div>
       )}
-
-      <CommunityModal
-        open={communityOpen}
-        onClose={() => setCommunityOpen(false)}
-        user={onlineUser}
-        userCustomShapes={userCustomShapes}
-        onExportCurrentThemeBlob={handleExportCurrentThemeBlob}
-        onImportCommunityAsset={handleImportCommunityAsset}
-      />
-
-      <QuotesModal
-        open={quotesOpen}
-        onClose={() => setQuotesOpen(false)}
-        user={onlineUser}
-        onUseQuote={handleUseCommunityQuote}
-      />
     </div>
   );
 }

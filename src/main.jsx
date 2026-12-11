@@ -16,7 +16,7 @@ class AppErrorBoundary extends Component {
     if (this.state.error) {
       return (
         <div style={{ padding: 20, color: '#fda4af', background: '#0b0e14', minHeight: '100dvh', fontSize: 13 }}>
-          <h3 style={{ marginBottom: 8 }}>অ্যাপ লোড করতে সমস্যা হয়েছে</h3>
+          <h3 style={{ marginBottom: 8 }}>Failed to load app</h3>
           <pre style={{ whiteSpace: 'pre-wrap', color: '#cbd5e1', fontSize: 11 }}>
             {String(this.state.error?.message || this.state.error)}
           </pre>

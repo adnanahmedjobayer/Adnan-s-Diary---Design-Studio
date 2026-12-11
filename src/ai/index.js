@@ -5,6 +5,7 @@ import {
   extractFeatureVectorForDesign,
   generateExploratoryPrediction,
   getCriticStats,
+  getSyncTimestamps,
   hasTrainedModelData,
   predictDesignWithNN,
   rejectDesignForCritic,
@@ -17,22 +18,54 @@ import {
   resetUserTasteProfile
 } from './userTasteEngine';
 import { applyNeuralDesignToLayers, buildNeuralBgPatch } from './layoutEngine';
-import { loadOwnerDbFromFirebase } from './firebaseAiSync';
+import { getOwnerDbMetaFromFirebase, loadOwnerDbFromFirebase } from './firebaseAiSync';
 import { isFirebaseReady } from '../online/firebaseConfig';
 import { analyzeDesign } from '../utils/designCoach';
 
 let triedRemoteSync = false;
+let syncPromise = null;
 
 async function syncOwnerModelIfNeeded() {
-  if (triedRemoteSync || hasTrainedModelData() || !isFirebaseReady()) return;
+  if (triedRemoteSync || !isFirebaseReady()) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-  triedRemoteSync = true;
-  try {
-    const remoteData = await loadOwnerDbFromFirebase();
-    if (remoteData) {
-      await applyOwnerDatasetFromRemote(remoteData);
+  if (syncPromise) return syncPromise;
+
+  syncPromise = (async () => {
+    triedRemoteSync = true;
+    try {
+      const { remoteSyncAt, localEditAt } = getSyncTimestamps();
+      const hasLocal = hasTrainedModelData();
+      const meta = await getOwnerDbMetaFromFirebase();
+      if (!meta) return;
+
+      const remoteAt = Number(meta.updatedAt || 0);
+      const isNewerThanSync = !hasLocal || remoteAt > remoteSyncAt;
+      const isNewerThanLocalEdit = !hasLocal || remoteAt > localEditAt;
+
+      if (!isNewerThanSync || !isNewerThanLocalEdit) {
+        return;
+      }
+
+      let remoteData = null;
+      if (meta.prefetchedRaw) {
+        const raw = meta.prefetchedRaw;
+        remoteData = typeof raw.data === 'string' ? JSON.parse(raw.data) : raw;
+      } else {
+        remoteData = await loadOwnerDbFromFirebase();
+      }
+
+      if (remoteData) {
+        await applyOwnerDatasetFromRemote(remoteData, {
+          remoteUpdatedAt: remoteAt || Date.now()
+        });
+      }
+    } catch {}
+    finally {
+      syncPromise = null;
     }
-  } catch {}
+  })();
+
+  return syncPromise;
 }
 
 export async function runAiDesignCoach({
@@ -104,7 +137,8 @@ export async function generateAiReviewCandidate({
   rejectedVectors = [],
   includeUserTaste = true,
   explore = true,
-  addAccents = false
+  addAccents = false,
+  variantIndex = 0
 }) {
   await syncOwnerModelIfNeeded();
 
@@ -131,7 +165,7 @@ export async function generateAiReviewCandidate({
     vision,
     nnPrediction: pred,
     fontDnaMap,
-    variantIndex: 0,
+    variantIndex,
     mode: 'all',
     addAccents
   });

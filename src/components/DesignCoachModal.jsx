@@ -41,6 +41,8 @@ export default function DesignCoachModal({
   const [curCandidate, setCurCandidate] = useState(null);
   const [userStats, setUserStats] = useState({ total: 0, likes: 0, dislikes: 0 });
   const rejectedRef = useRef([]);
+  const variantStepRef = useRef(0);
+  const fontCycleRef = useRef(0);
 
   const initialLayersRef = useRef(null);
   const initialBgRef = useRef(null);
@@ -57,6 +59,8 @@ export default function DesignCoachModal({
       setCurCandidate(null);
       setReviewInfo('');
       rejectedRef.current = [];
+      variantStepRef.current = 0;
+      fontCycleRef.current = 0;
     }
   }, [open]);
 
@@ -94,7 +98,8 @@ export default function DesignCoachModal({
     baseBg = initialBgRef.current || bgConfig,
     baseLayers = initialLayersRef.current || layers,
     mode = loopMode,
-    explore = true
+    explore = true,
+    nextVariant = 0
   ) => {
     setReviewBusy(true);
     try {
@@ -106,7 +111,8 @@ export default function DesignCoachModal({
         rejectedVectors: rejectedRef.current,
         includeUserTaste: mode !== 'owner',
         explore,
-        addAccents: mode !== 'owner' && addAccents
+        addAccents: mode !== 'owner' && addAccents,
+        variantIndex: nextVariant
       });
       setCurCandidate(res);
       setHasModified(true);
@@ -151,23 +157,27 @@ export default function DesignCoachModal({
 
   const handleStartUserGenerator = async () => {
     rejectedRef.current = [];
+    variantStepRef.current = 0;
     setLoopMode('user');
     await spawnNextCandidate(
       initialBgRef.current || bgConfig,
       initialLayersRef.current || layers,
       'user',
-      false
+      false,
+      0
     );
   };
 
   const handleUserGenerateNext = async () => {
     if (reviewBusy) return;
     pushCurrentRejection(12);
+    variantStepRef.current += 1;
     await spawnNextCandidate(
       initialBgRef.current || bgConfig,
       initialLayersRef.current || layers,
       'user',
-      true
+      true,
+      variantStepRef.current
     );
   };
 
@@ -192,11 +202,13 @@ export default function DesignCoachModal({
         return;
       }
     } catch {}
+    variantStepRef.current += 1;
     await spawnNextCandidate(
       initialBgRef.current || bgConfig,
       initialLayersRef.current || layers,
       'user',
-      true
+      true,
+      variantStepRef.current
     );
   };
 
@@ -221,12 +233,14 @@ export default function DesignCoachModal({
 
   const handleStartReviewLoop = async () => {
     rejectedRef.current = [];
+    variantStepRef.current = 0;
     setLoopMode('owner');
     await spawnNextCandidate(
       initialBgRef.current || bgConfig,
       initialLayersRef.current || layers,
       'owner',
-      true
+      true,
+      0
     );
   };
 
@@ -242,12 +256,14 @@ export default function DesignCoachModal({
         canvasSize
       });
       rejectedRef.current = [];
+      variantStepRef.current += 1;
       setReviewInfo(`Trained (${trained.totalTrained})! Generating next...`);
       await spawnNextCandidate(
         initialBgRef.current || bgConfig,
         initialLayersRef.current || layers,
         'owner',
-        true
+        true,
+        variantStepRef.current
       );
     } catch (err) {
       setReviewInfo(err?.message || 'Training failed');
@@ -272,11 +288,13 @@ export default function DesignCoachModal({
         });
       }
     } catch {}
+    variantStepRef.current += 1;
     await spawnNextCandidate(
       initialBgRef.current || bgConfig,
       initialLayersRef.current || layers,
       'owner',
-      true
+      true,
+      variantStepRef.current
     );
   };
 
@@ -298,7 +316,8 @@ export default function DesignCoachModal({
   const handleQuickApply = (mode) => {
     if (!report?.applyNeuralDesign) return;
     setHasModified(true);
-    const next = report.applyNeuralDesign(layers, 0, mode, addAccents);
+    const vIdx = mode === 'font' ? fontCycleRef.current++ : 0;
+    const next = report.applyNeuralDesign(layers, vIdx, mode, addAccents);
     onUpdateLayers(next);
   };
 
@@ -321,6 +340,8 @@ export default function DesignCoachModal({
     setCurCandidate(null);
     setReviewInfo('');
     rejectedRef.current = [];
+    variantStepRef.current = 0;
+    fontCycleRef.current = 0;
   };
 
   if (loopMode !== 'none') {

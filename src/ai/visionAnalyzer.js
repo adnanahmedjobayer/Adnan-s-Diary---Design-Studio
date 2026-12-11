@@ -2,6 +2,8 @@ import { parseAnyColor, parseGradientCss } from '../color/colorPalette';
 import { drawPatternOnCanvas } from '../utils/patternMaker';
 import { resolveMoodFilter } from '../utils/moodFilters';
 
+const visionCache = new Map();
+
 export function parseColorRgb(colorStr = '') {
   const parsed = parseAnyColor(colorStr);
   if (parsed) return { r: parsed.r, g: parsed.g, b: parsed.b, a: parsed.a };
@@ -33,20 +35,99 @@ export function contrastRatioFromRgb(c1, c2) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+export function sampleRegionStats(vision, xNorm = 0.5, yNorm = 0.5, wNorm = 0.45, hNorm = 0.18) {
+  const grid = vision?.calmGrid64;
+  if (!grid || grid.length !== 64) {
+    const lum = vision?.avgLum ?? 0.15;
+    return {
+      r: lum < 0.45 ? 18 : 235,
+      g: lum < 0.45 ? 24 : 238,
+      b: lum < 0.45 ? 38 : 242,
+      lum,
+      minCalm: 0.75,
+      avgCalm: 0.8,
+      lumSpread: 0.1
+    };
+  }
+
+  const x0 = Math.max(0, Math.min(7, Math.floor((xNorm - wNorm / 2) * 8)));
+  const x1 = Math.max(x0, Math.min(7, Math.floor((xNorm + wNorm / 2) * 8)));
+  const y0 = Math.max(0, Math.min(7, Math.floor((yNorm - hNorm / 2) * 8)));
+  const y1 = Math.max(y0, Math.min(7, Math.floor((yNorm + hNorm / 2) * 8)));
+
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  let lumSum = 0;
+  let calmSum = 0;
+  let minCalm = 1;
+  let minLum = 1;
+  let maxLum = 0;
+  let count = 0;
+
+  for (let gy = y0; gy <= y1; gy++) {
+    for (let gx = x0; gx <= x1; gx++) {
+      const c = grid[gy * 8 + gx];
+      if (!c) continue;
+      rSum += c.r;
+      gSum += c.g;
+      bSum += c.b;
+      lumSum += c.lum;
+      calmSum += c.calm;
+      if (c.calm < minCalm) minCalm = c.calm;
+      if (c.lum < minLum) minLum = c.lum;
+      if (c.lum > maxLum) maxLum = c.lum;
+      count++;
+    }
+  }
+
+  const n = Math.max(1, count);
+  return {
+    r: Math.round(rSum / n),
+    g: Math.round(gSum / n),
+    b: Math.round(bSum / n),
+    lum: lumSum / n,
+    minCalm,
+    avgCalm: calmSum / n,
+    lumSpread: Math.max(0, maxLum - minLum)
+  };
+}
+
+function summarizeVal(s) {
+  if (!s || typeof s !== 'string') return '';
+  return s.length > 96 ? `${s.length}:${s.slice(0, 32)}:${s.slice(-24)}` : s;
+}
+
+function buildVisionCacheKey(bgConfig, cw, ch, obstacles) {
+  try {
+    const bgLite = bgConfig
+      ? {
+          t: !!bgConfig.transparent,
+          u: !!bgConfig.useImage,
+          img: summarizeVal(bgConfig.imageSrc),
+          op: bgConfig.imageOpacity ?? 0.65,
+          bl: bgConfig.blur ?? 0,
+          br: bgConfig.brightness ?? 100,
+          ct: bgConfig.contrast ?? 100,
+          gr: summarizeVal(bgConfig.gradient),
+          ov: bgConfig.overlayGradient || 'none',
+          pat: bgConfig.pattern || null,
+          mood: bgConfig.moodFilter || null
+        }
+      : null;
+    const obLite = obstacles.map((o) => `${o.x.toFixed(1)},${o.y.toFixed(1)},${o.wPct.toFixed(1)},${o.hPct.toFixed(1)}`);
+    return JSON.stringify({ cw, ch, bg: bgLite, ob: obLite });
+  } catch {
+    return null;
+  }
+}
+
 export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
   const cw = canvasSize?.width || 1080;
   const ch = canvasSize?.height || 1080;
   const ratio = cw / ch;
   const previewW = ratio >= 1 ? 330 : Math.max(140, Math.round(330 * ratio));
   const previewH = ratio >= 1 ? Math.max(140, Math.round(330 / ratio)) : 330;
-
-  const w = 160;
-  const h = 160;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
   const obstacles = (layers || [])
     .filter((l) => l.visible !== false && l.type !== 'text' && !l.aiGenerated)
@@ -56,6 +137,28 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
       wPct: ((l.width || 110) / previewW) * 100,
       hPct: ((l.height || l.width || 110) / previewH) * 100
     }));
+
+  const cacheKey = buildVisionCacheKey(bgConfig, cw, ch, obstacles);
+  if (cacheKey && visionCache.has(cacheKey)) {
+    return visionCache.get(cacheKey);
+  }
+
+  const w = 160;
+  const h = 160;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+  const saveAndReturn = (res) => {
+    if (cacheKey) {
+      if (visionCache.size >= 8) {
+        visionCache.delete(visionCache.keys().next().value);
+      }
+      visionCache.set(cacheKey, res);
+    }
+    return res;
+  };
 
   if (!bgConfig || bgConfig.transparent) {
     ctx.fillStyle = '#0f172a';
@@ -90,7 +193,7 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
         calm: 0.95
       });
     }
-    return {
+    return saveAndReturn({
       transparent: true,
       ratio,
       previewW,
@@ -111,7 +214,7 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
       isDark: true,
       avgLum: 0.08,
       warmth: 0.45
-    };
+    });
   }
 
   const bgMood = resolveMoodFilter(bgConfig.moodFilter);
@@ -147,6 +250,7 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
   }
   bCtx.fillRect(0, 0, w, h);
 
+  let imgOk = true;
   if (bgConfig.useImage && bgConfig.imageSrc) {
     try {
       const img = new Image();
@@ -170,7 +274,9 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
       }
       bCtx.drawImage(img, dx, dy, dw, dh);
       bCtx.restore();
-    } catch {}
+    } catch {
+      imgOk = false;
+    }
   }
 
   if (bgConfig.pattern && bgConfig.pattern.id && bgConfig.pattern.id !== 'none') {
@@ -299,15 +405,17 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
 
         let obPenalty = 0;
         for (const ob of obstacles) {
-          if (Math.hypot(cx - ob.x, cy - ob.y) < Math.max(12, (ob.wPct + ob.hPct) * 0.3)) {
-            obPenalty += 0.45;
-          }
+          const hitX = Math.abs(cx - ob.x) < ob.wPct * 0.65 + 10;
+          const hitY = Math.abs(cy - ob.y) < ob.hPct * 0.65 + 10;
+          if (hitX && hitY) obPenalty += 0.55;
         }
-        const borderPenalty = (gx === 0 || gx === 7 ? 0.14 : 0) + (gy === 0 || gy === 7 ? 0.1 : 0);
-        const calmScore = calm - borderPenalty - obPenalty;
+        const borderPenalty = (gx === 0 || gx === 7 ? 0.16 : 0) + (gy === 0 || gy === 7 ? 0.12 : 0);
+        const centerBalanceBonus = (1 - Math.abs(cx - 50) / 70) * 0.08;
+        const calmScore = calm + centerBalanceBonus - borderPenalty - obPenalty;
+
         if (calmScore > bestCalm.calm) {
           bestCalm = {
-            x: Math.max(22, Math.min(78, cx)),
+            x: Math.max(24, Math.min(76, cx)),
             y: Math.max(18, Math.min(82, cy)),
             calm: calmScore,
             lum: meanLum
@@ -361,6 +469,7 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
     let darkest = { lum: 2, r: 15, g: 23, b: 42 };
     let vibrant = { sat: -1, r: 56, g: 189, b: 248 };
     let warmTone = { score: -1, r: 253, g: 224, b: 71 };
+    let softPastel = { score: -1, r: 226, g: 232, b: 240 };
 
     for (let i = 0; i < d.length; i += 32) {
       const r = d[i], g = d[i + 1], b = d[i + 2];
@@ -374,6 +483,8 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
       if (sat > vibrant.sat && lum > 0.22 && lum < 0.9) vibrant = { sat, r, g, b };
       const wScore = (r - b) / 255 + sat * 0.5;
       if (wScore > warmTone.score && lum > 0.35 && lum < 0.92) warmTone = { score: wScore, r, g, b };
+      const pScore = lum * 0.7 + (1 - Math.abs(sat - 0.32)) * 0.3;
+      if (pScore > softPastel.score && lum > 0.55 && lum < 0.95) softPastel = { score: pScore, r, g, b };
     }
 
     const avgLum = totalLum / 64;
@@ -383,8 +494,13 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
       { hex: isDark ? '#f8fafc' : '#0f172a', label: isDark ? 'Crisp White' : 'Deep Ink' },
       { hex: rgbToHex(vibrant.r, vibrant.g, vibrant.b), label: 'Vibrant' },
       { hex: rgbToHex(warmTone.r, warmTone.g, warmTone.b), label: 'Warm Accent' },
-      { hex: rgbToHex(brightest.r, brightest.g, brightest.b), label: 'Light Tint' },
-      { hex: rgbToHex(darkest.r, darkest.g, darkest.b), label: 'Dark Tone' }
+      {
+        hex: isDark
+          ? rgbToHex(Math.min(255, softPastel.r + 35), Math.min(255, softPastel.g + 35), Math.min(255, softPastel.b + 35))
+          : rgbToHex(darkest.r, darkest.g, darkest.b),
+        label: isDark ? 'Soft Tint' : 'Dark Tone'
+      },
+      { hex: rgbToHex(brightest.r, brightest.g, brightest.b), label: 'Highlight' }
     ];
 
     const seen = new Set();
@@ -396,7 +512,7 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
     }
 
     const warmth = Math.max(0, Math.min(1, 0.5 + (totalR - totalB) / 64));
-    return {
+    const result = {
       transparent: false,
       ratio,
       previewW,
@@ -413,6 +529,7 @@ export async function analyzeCanvasVision(bgConfig, canvasSize, layers = []) {
       avgLum: Number(avgLum.toFixed(3)),
       warmth: Number(warmth.toFixed(3))
     };
+    return imgOk ? saveAndReturn(result) : result;
   } catch {
     const fallback96 = new Array(96).fill(0.15);
     return {

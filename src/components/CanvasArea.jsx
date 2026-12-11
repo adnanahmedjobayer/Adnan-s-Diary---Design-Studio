@@ -635,7 +635,7 @@ const zoomToSlider = (z) => Math.log10(Math.max(1, Math.min(100, z))) * 50;
 const sliderToZoom = (s) => Math.pow(10, Math.max(0, Math.min(100, s)) / 50);
 const formatZoomLabel = (z) => (z < 10 ? `${Number(z.toFixed(1))}x` : `${Math.round(z)}x`);
 
-export default function CanvasArea({
+const CanvasArea = memo(function CanvasArea({
   canvasRef,
   canvasSize,
   bgConfig,
@@ -670,7 +670,7 @@ export default function CanvasArea({
   const [avail, setAvail] = useState({ w: 340, h: 340 });
 
   const isGroupMode = !zoomMode && !drawMode && Array.isArray(groupIds) && groupIds.length >= 2;
-  const groupSet = new Set(groupIds || []);
+  const groupSet = useMemo(() => new Set(groupIds || []), [groupIds]);
 
   const wsPointers = useRef(new Map());
   const wsGesture = useRef({
@@ -1470,16 +1470,16 @@ export default function CanvasArea({
                 style={{
                   width: 20,
                   height: 20,
-                  borderRadius: "50%",
+                  borderRadius: '50%',
                   background: c,
-                  border: drawColor === c ? "2px solid #38bdf8" : "1px solid rgba(255,255,255,0.25)",
-                  cursor: "pointer"
+                  border: drawColor === c ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.25)',
+                  cursor: 'pointer'
                 }}
               />
             ))}
           </div>
           <div className="draw-actions">
-            <input type="range" min="2" max="20" value={drawSize} onChange={(e) => setDrawSize(Number(e.target.value))} style={{ flex: 1, minWidth: 0, accentColor: "#38bdf8" }} />
+            <input type="range" min="2" max="20" value={drawSize} onChange={(e) => setDrawSize(Number(e.target.value))} style={{ flex: 1, minWidth: 0, accentColor: '#38bdf8' }} />
             <button className="draw-btn" onClick={handleClearDraw} title="Clear"><Eraser size={14} /></button>
             <button className="draw-btn cancel" onClick={onCancelDrawing} title="Cancel"><X size={14} /></button>
             <button className="draw-btn done" onClick={handleSaveDraw} title="Save"><Check size={14} /> Save</button>
@@ -1488,4 +1488,6 @@ export default function CanvasArea({
       )}
     </main>
   );
-}
+});
+
+export default CanvasArea;
