@@ -10,10 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@tensorflow/tfjs": "^4.22.0",
     "firebase": "^13.4.0",
     "jszip": "^3.10.2",
     "lucide-react": "^1.75.0",
+    "path-bool": "^1.0.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

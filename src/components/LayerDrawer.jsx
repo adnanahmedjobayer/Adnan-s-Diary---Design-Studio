@@ -4,7 +4,7 @@ import {
   Eye, EyeOff, Trash2, X, Layers,
   CheckSquare, Square, ArrowUp, ArrowDown, Check, Copy, Move
 } from 'lucide-react';
-import { renderShapeSVG } from './CanvasArea';
+import { renderShapeSVG } from '../shapes/shapeSvgRenderer';
 
 const MergeLayersIcon = ({ size = 16 }) => (
   <svg

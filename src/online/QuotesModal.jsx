@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, Copy, Heart, LogIn, LogOut, Plus,
+  ArrowLeft, Check, Copy, Edit3, Heart, LogIn, LogOut, Plus,
   RefreshCw, Share2, Trash2, User
 } from 'lucide-react';
 import { isFirebaseReady } from './firebaseConfig';
@@ -9,9 +9,11 @@ import {
   deleteCommunityQuote,
   fetchCommunityQuotes,
   getCachedCommunityQuotes,
+  isOwnerUser,
   signInWithGoogle,
   signOutGoogle,
-  toggleQuoteLike
+  toggleQuoteLike,
+  updateCommunityQuote
 } from './firebaseClient';
 import { showToast } from '../utils/mediaCache';
 import './OnlineStudio.css';
@@ -44,8 +46,14 @@ export default function QuotesModal({
   const [postText, setPostText] = useState('');
   const [posting, setPosting] = useState(false);
 
+  const [editingId, setEditingId] = useState(null);
+  const [editCat, setEditCat] = useState('diary');
+  const [editText, setEditText] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const profileWrapRef = useRef(null);
   const configured = isFirebaseReady();
+  const isAdmin = isOwnerUser(user);
 
   useEffect(() => {
     const closeMenu = (e) => {
@@ -76,6 +84,7 @@ export default function QuotesModal({
     }
     if (!open) {
       setMenuOpen(false);
+      setEditingId(null);
     }
   }, [open, configured]);
 
@@ -100,6 +109,7 @@ export default function QuotesModal({
         await signOutGoogle();
         setOnlyMine(false);
         setComposeOpen(false);
+        setEditingId(null);
         showToast('Signed out', 'info');
       } else {
         await signInWithGoogle();
@@ -148,6 +158,36 @@ export default function QuotesModal({
       showToast(err?.message || 'Post failed', 'error');
     } finally {
       setPosting(false);
+    }
+  };
+
+  const handleStartEdit = (q) => {
+    setEditingId(q.id);
+    setEditCat(q.category || 'diary');
+    setEditText(q.text || '');
+  };
+
+  const handleSaveEdit = async (q) => {
+    const clean = editText.trim();
+    if (!clean) {
+      showToast('Quote cannot be empty', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const updated = await updateCommunityQuote(q.id, {
+        text: clean,
+        category: editCat
+      });
+      setAllQuotes((prev) =>
+        prev.map((item) => (item.id === q.id ? { ...item, ...updated } : item))
+      );
+      setEditingId(null);
+      showToast('Quote updated', 'success');
+    } catch (err) {
+      showToast(err?.message || 'Update failed', 'error');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -202,6 +242,7 @@ export default function QuotesModal({
     try {
       await deleteCommunityQuote(q.id);
       setAllQuotes((prev) => prev.filter((x) => x.id !== q.id));
+      if (editingId === q.id) setEditingId(null);
       showToast('Quote deleted', 'info');
     } catch {
       showToast('Delete failed', 'error');
@@ -385,7 +426,8 @@ export default function QuotesModal({
           <div className="onl-feed">
             {filteredQuotes.map((q) => {
               const isLiked = Boolean(user && Array.isArray(q.likedBy) && q.likedBy.includes(user.uid));
-              const isOwner = Boolean(user && user.uid === q.authorUid);
+              const canManage = Boolean(user && (user.uid === q.authorUid || isAdmin));
+              const isEditing = editingId === q.id;
 
               return (
                 <div key={q.id} className="onl-quote-card">
@@ -403,49 +445,106 @@ export default function QuotesModal({
                     <span style={{ fontSize: 10, color: '#64748b', textTransform: 'capitalize' }}>
                       {q.category}
                     </span>
-                    {isOwner && (
-                      <button
-                        type="button"
-                        className="onl-act-btn"
-                        style={{ color: '#fda4af', padding: '3px 6px' }}
-                        onClick={() => handleDelete(q)}
-                        title="Delete"
-                      >
-                        <Trash2 size={11} />
-                      </button>
+                    {canManage && !isEditing && (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="onl-act-btn"
+                          style={{ color: '#7dd3fc', padding: '3px 6px' }}
+                          onClick={() => handleStartEdit(q)}
+                          title="Edit"
+                        >
+                          <Edit3 size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="onl-act-btn"
+                          style={{ color: '#fda4af', padding: '3px 6px' }}
+                          onClick={() => handleDelete(q)}
+                          title="Delete"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
                     )}
                   </div>
 
-                  <div className="onl-quote-text">{q.text}</div>
-
-                  <div className="onl-actions">
-                    <div style={{ display: 'flex', gap: 5 }}>
-                      <button
-                        type="button"
-                        className={`onl-act-btn ${isLiked ? 'liked' : ''}`}
-                        onClick={() => handleLike(q)}
-                      >
-                        <Heart size={12} fill={isLiked ? 'currentColor' : 'none'} />
-                        <span>{q.likesCount || 0}</span>
-                      </button>
-
-                      <button type="button" className="onl-act-btn" onClick={() => handleCopy(q)}>
-                        <Copy size={12} /> Copy
-                      </button>
-
-                      <button type="button" className="onl-act-btn" onClick={() => handleShare(q)}>
-                        <Share2 size={12} /> Share
-                      </button>
+                  {isEditing ? (
+                    <div>
+                      <div className="scroll-row" style={{ marginBottom: 6 }}>
+                        {POST_CATS.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            className={`px-toggle-pill ${editCat === c.id ? 'on' : ''}`}
+                            style={{ padding: '3px 8px', fontSize: 10 }}
+                            onClick={() => setEditCat(c.id)}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        rows={3}
+                        className="modal-textarea"
+                        style={{ marginTop: 2, marginBottom: 8, fontSize: 13 }}
+                        value={editText}
+                        onChange={(e) => setEditText(e.target.value)}
+                      />
+                      <div className="modal-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={savingEdit}
+                          onClick={() => setEditingId(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style={{ background: '#0284c7' }}
+                          disabled={savingEdit}
+                          onClick={() => handleSaveEdit(q)}
+                        >
+                          {savingEdit ? 'Saving...' : 'Save'}
+                        </button>
+                      </div>
                     </div>
+                  ) : (
+                    <>
+                      <div className="onl-quote-text">{q.text}</div>
 
-                    <button
-                      type="button"
-                      className="onl-act-btn dl"
-                      onClick={() => onUseQuote?.(q.text)}
-                    >
-                      <Check size={12} /> Use
-                    </button>
-                  </div>
+                      <div className="onl-actions">
+                        <div style={{ display: 'flex', gap: 5 }}>
+                          <button
+                            type="button"
+                            className={`onl-act-btn ${isLiked ? 'liked' : ''}`}
+                            onClick={() => handleLike(q)}
+                          >
+                            <Heart size={12} fill={isLiked ? 'currentColor' : 'none'} />
+                            <span>{q.likesCount || 0}</span>
+                          </button>
+
+                          <button type="button" className="onl-act-btn" onClick={() => handleCopy(q)}>
+                            <Copy size={12} /> Copy
+                          </button>
+
+                          <button type="button" className="onl-act-btn" onClick={() => handleShare(q)}>
+                            <Share2 size={12} /> Share
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="onl-act-btn dl"
+                          onClick={() => onUseQuote?.(q.text)}
+                        >
+                          <Check size={12} /> Use
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               );
             })}

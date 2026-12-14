@@ -262,13 +262,15 @@ export const TextLayerContent = memo(function TextLayerContent({ layer, canvasBo
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts) return;
+    const weight = layer.isBold === false ? 400 : 700;
+    const style = layer.isItalic ? 'italic ' : '';
+    const spec = `${style}${weight} ${layer.fontSize || 22}px "${layer.font || 'sans-serif'}"`;
+    if (layer.font === 'sans-serif' || document.fonts.check?.(spec)) return;
+
     let active = true;
     const bump = () => {
       if (active) setFontTick((t) => t + 1);
     };
-    const weight = layer.isBold === false ? 400 : 700;
-    const style = layer.isItalic ? 'italic ' : '';
-    const spec = `${style}${weight} ${layer.fontSize || 22}px "${layer.font || 'sans-serif'}"`;
     document.fonts.load(spec).then(bump).catch(() => {});
     document.fonts.ready.then(bump);
     document.fonts.addEventListener?.('loadingdone', bump);
@@ -547,7 +549,7 @@ export const TextLayerContent = memo(function TextLayerContent({ layer, canvasBo
           aria-hidden="true"
           style={{
             ...baseTextStyle,
-            color: layer.color || '#f8fafc',
+            ...fillStyle,
             opacity: (layer.reflectionOpacity ?? 45) / 100,
             transform: `scaleY(-1) translateY(-${layer.reflectionOffset ?? 4}px)`,
             transformOrigin: 'bottom center',

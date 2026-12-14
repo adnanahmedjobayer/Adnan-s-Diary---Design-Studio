@@ -3,12 +3,6 @@ const INSTALL_EVENT = 'adnans-install-ready';
 const DISMISS_KEY = 'adnans_pwa_install_dismissed_v1';
 
 let deferredPrompt = null;
-let lastOfflineState = { active: false, done: false, percent: 0 };
-
-function emitOffline(state) {
-  lastOfflineState = { ...lastOfflineState, ...state };
-  window.dispatchEvent(new CustomEvent(OFFLINE_EVENT, { detail: lastOfflineState }));
-}
 
 function emitInstallReady() {
   window.dispatchEvent(new CustomEvent(INSTALL_EVENT));
@@ -62,7 +56,7 @@ export async function triggerPwaInstall() {
 }
 
 export function subscribeOfflineProgress(cb) {
-  cb(lastOfflineState);
+  cb({ active: false, done: false, percent: 0 });
   const handler = (e) => cb(e.detail);
   window.addEventListener(OFFLINE_EVENT, handler);
   return () => window.removeEventListener(OFFLINE_EVENT, handler);
@@ -90,28 +84,8 @@ export function registerPWA() {
   });
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.addEventListener('message', (event) => {
-      const msg = event.data;
-      if (!msg) return;
-      if (msg.type === 'OFFLINE_DOWNLOAD_PROGRESS') {
-        emitOffline({ active: true, done: false, percent: msg.percent ?? 0 });
-      } else if (msg.type === 'OFFLINE_DOWNLOAD_DONE') {
-        emitOffline({ active: false, done: true, percent: 100 });
-      }
-    });
-
     window.addEventListener('load', () => {
-      navigator.serviceWorker
-        .register('/sw.js')
-        .then((reg) => {
-          setTimeout(() => {
-            const target = navigator.serviceWorker.controller || reg.active;
-            if (target) {
-              target.postMessage({ type: 'START_OFFLINE_DOWNLOAD' });
-            }
-          }, 1800);
-        })
-        .catch(() => {});
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
     });
   }
 }

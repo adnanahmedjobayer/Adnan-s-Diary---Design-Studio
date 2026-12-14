@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { renderShapeSVG } from '../components/CanvasArea';
+import { renderShapeSVG } from '../shapes/shapeSvgRenderer';
 import { drawTextLayerOnCanvas } from './textRenderer';
 import { drawWatermarkOnCanvas } from './watermark';
 import { drawPatternOnCanvas } from './patternMaker';
@@ -113,6 +113,7 @@ export async function svgShapeToImage(
   if (!svgMarkup.includes('xmlns=')) {
     svgMarkup = svgMarkup.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
   }
+  svgMarkup = svgMarkup.replace('width="100%" height="100%"', 'width="300" height="300"');
   const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
   const url = URL.createObjectURL(svgBlob);
   try {
@@ -500,19 +501,29 @@ export async function renderCanvasToElement({
 
     if (bgConfig.overlayGradient !== 'none') {
       const ov = bgConfig.overlayGradient || '';
-      let innerA = 0.15, outerA = 0.78;
-      if (ov.includes('0.45')) { innerA = 0.05; outerA = 0.45; }
-      else if (ov.includes('0.92')) { innerA = 0.22; outerA = 0.92; }
+      let innerCol = 'rgba(0,0,0,0.15)';
+      let outerCol = 'rgba(10,10,18,0.78)';
+      if (ov.includes('0.45')) {
+        innerCol = 'rgba(0,0,0,0.05)';
+        outerCol = 'rgba(0,0,0,0.45)';
+      } else if (ov.includes('0.92')) {
+        innerCol = 'rgba(0,0,0,0.22)';
+        outerCol = 'rgba(5,5,10,0.92)';
+      } else if (ov.includes('0.65')) {
+        innerCol = 'rgba(0,0,0,0)';
+        outerCol = 'rgba(0,0,0,0.65)';
+      }
+      const maxR = Math.hypot(outW / 2, outH / 2);
       const grad = ctx.createRadialGradient(
         outW / 2,
         outH / 2,
-        outW * 0.2,
+        Math.min(outW, outH) * 0.16,
         outW / 2,
         outH / 2,
-        Math.max(outW, outH) * 0.72
+        maxR
       );
-      grad.addColorStop(0, `rgba(0,0,0,${innerA})`);
-      grad.addColorStop(1, `rgba(0,0,0,${outerA})`);
+      grad.addColorStop(0, innerCol);
+      grad.addColorStop(1, outerCol);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, outW, outH);
     }

@@ -4,18 +4,20 @@ import {
   Layers, Edit3, Trash2, Magnet, MoreVertical,
   Type, Sticker, Shapes, Brush, ImagePlus,
   FileArchive, Image as ImageIcon, Maximize2, FolderOpen,
-  CheckCircle2, Stamp, ZoomIn, Sparkles, Upload
+  CheckCircle2, Stamp, ZoomIn, Upload, X, Check
 } from 'lucide-react';
 
 const TopBar = memo(function TopBar({
+  shapeBuilderMode = false,
+  onCancelBuilder,
+  onSaveBuilder,
+  onDoneBuilder,
   onAddText,
   onAddSticker,
   onOpenShapes,
   onStartDrawing,
   onAddGalleryPhoto,
   onOpenQuotes,
-  onOpenCoach,
-  coachIssueCount = 0,
   onExportAdp,
   onSaveImage,
   onSaveDraft,
@@ -75,145 +77,161 @@ const TopBar = memo(function TopBar({
 
   return (
     <header className="topbar-wrapper">
-      <div className="topbar-row-1">
-        <div className="brand-title">Aᴅɴꫝɴ's Dɪᴀʀʏ</div>
-
-        <div className="top-actions" ref={actionsRef}>
-          <button
-            className="icon-btn"
-            style={{ position: 'relative' }}
-            title="Smart Design AI"
-            onClick={() => {
-              setOpenMenu(null);
-              onOpenCoach?.();
-            }}
-          >
-            <Sparkles size={16} color={coachIssueCount > 0 ? '#fbbf24' : '#38bdf8'} />
-            {coachIssueCount > 0 && <span className="coach-dot" />}
-          </button>
-
-          <div className="topbar-dropdown-wrap">
-            <button
-              className={`icon-btn ${openMenu === 'add' ? 'active' : ''}`}
-              title="Add"
-              onClick={() => toggleMenu('add')}
-            >
-              <Plus size={17} />
+      {shapeBuilderMode ? (
+        <div className="topbar-row-1">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button className="icon-btn" style={{ width: 28, height: 28 }} onClick={onCancelBuilder} title="Close Builder">
+              <X size={15} />
             </button>
-
-            {openMenu === 'add' && (
-              <div className="topbar-dropdown-menu">
-                <button className="dropdown-item" onClick={() => runAction(onAddText)}>
-                  <Type size={15} /> <span>Text</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onAddSticker)}>
-                  <Sticker size={15} /> <span>Sticker</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onOpenShapes)}>
-                  <Shapes size={15} /> <span>Shape</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onStartDrawing)}>
-                  <Brush size={15} /> <span>Draw</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onAddGalleryPhoto)}>
-                  <ImagePlus size={15} /> <span>From Gallery</span>
-                </button>
-              </div>
-            )}
+            <div className="brand-title">Shape Studio</div>
           </div>
-
-          <button
-            className="icon-btn"
-            title="Quotes"
-            onClick={() => {
-              setOpenMenu(null);
-              onOpenQuotes();
-            }}
-          >
-            <Quote size={16} />
-          </button>
-
-          <div className="topbar-dropdown-wrap">
+          <div className="top-actions">
             <button
-              className={`icon-btn ${openMenu === 'save' ? 'active' : ''}`}
-              title="Save"
-              onClick={() => toggleMenu('save')}
+              className="badge-btn"
+              onClick={onSaveBuilder}
+              style={{ border: '1px solid rgba(56,189,248,0.45)', color: '#7dd3fc', padding: '0 10px' }}
             >
-              <Download size={16} />
+              Save
             </button>
-
-            {openMenu === 'save' && (
-              <div className="topbar-dropdown-menu">
-                <button className="dropdown-item" onClick={() => runAction(onSaveDraft)}>
-                  <FolderOpen size={15} color="#38bdf8" /> <span>Save as Draft</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onExportAdp)}>
-                  <FileArchive size={15} /> <span>Save as .adp</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onSaveImage)}>
-                  <ImageIcon size={15} /> <span>Save as Image</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="topbar-dropdown-wrap">
             <button
-              className={`icon-btn ${openMenu === 'more' ? 'active' : ''}`}
-              title="More"
-              onClick={() => toggleMenu('more')}
+              className="badge-btn active"
+              onClick={onDoneBuilder}
+              style={{ background: '#0284c7', padding: '0 10px' }}
             >
-              <MoreVertical size={16} />
+              <Check size={12} /> Done
             </button>
-
-            {openMenu === 'more' && (
-              <div className="topbar-dropdown-menu">
-                <button className="dropdown-item" onClick={() => runAction(onFullscreenPreview)}>
-                  <Maximize2 size={15} /> <span>Fullscreen View</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onOpenDrafts)}>
-                  <FolderOpen size={15} color="#38bdf8" /> <span>My Drafts</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onOpenAdp)}>
-                  <FolderOpen size={15} /> <span>Open .adp</span>
-                </button>
-                {canInstallApp && (
-                  <button className="dropdown-item" onClick={() => runAction(onInstallApp)}>
-                    <Download size={15} color="#38bdf8" /> <span>Install App</span>
-                  </button>
-                )}
-                <button className="dropdown-item" onClick={() => runAction(onOpenWatermark)}>
-                  <Stamp size={15} color={watermarkEnabled ? '#38bdf8' : '#94a3b8'} />
-                  <span>Watermark: {watermarkEnabled ? 'On' : 'Off'}</span>
-                </button>
-                <button className="dropdown-item" onClick={() => runAction(onToggleAutoSave)}>
-                  <CheckCircle2 size={15} color={autoSaveEnabled ? '#38bdf8' : '#64748b'} />
-                  <span>Auto Save: {autoSaveEnabled ? 'On' : 'Off'}</span>
-                </button>
-                <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onBackupData)}>
-                  <FileArchive size={15} color="#38bdf8" />
-                  <span>{backupBusy ? 'Working...' : 'Backup Data (.zip)'}</span>
-                </button>
-                <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onRestoreData)}>
-                  <Upload size={15} color="#86efac" />
-                  <span>Restore Backup</span>
-                </button>
-              </div>
-            )}
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="topbar-row-1">
+          <div className="brand-title">Aᴅɴꫝɴ's Dɪᴀʀʏ</div>
+
+          <div className="top-actions" ref={actionsRef}>
+            <div className="topbar-dropdown-wrap">
+              <button
+                className={`icon-btn ${openMenu === 'add' ? 'active' : ''}`}
+                title="Add"
+                onClick={() => toggleMenu('add')}
+              >
+                <Plus size={17} />
+              </button>
+
+              {openMenu === 'add' && (
+                <div className="topbar-dropdown-menu">
+                  <button className="dropdown-item" onClick={() => runAction(onAddText)}>
+                    <Type size={15} /> <span>Text</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onAddSticker)}>
+                    <Sticker size={15} /> <span>Sticker</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onOpenShapes)}>
+                    <Shapes size={15} /> <span>Shape</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onStartDrawing)}>
+                    <Brush size={15} /> <span>Draw</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onAddGalleryPhoto)}>
+                    <ImagePlus size={15} /> <span>From Gallery</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              className="icon-btn"
+              title="Quotes"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenQuotes();
+              }}
+            >
+              <Quote size={16} />
+            </button>
+
+            <div className="topbar-dropdown-wrap">
+              <button
+                className={`icon-btn ${openMenu === 'save' ? 'active' : ''}`}
+                title="Save"
+                onClick={() => toggleMenu('save')}
+              >
+                <Download size={16} />
+              </button>
+
+              {openMenu === 'save' && (
+                <div className="topbar-dropdown-menu">
+                  <button className="dropdown-item" onClick={() => runAction(onSaveDraft)}>
+                    <FolderOpen size={15} color="#38bdf8" /> <span>Save as Draft</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onExportAdp)}>
+                    <FileArchive size={15} /> <span>Save as .adp</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onSaveImage)}>
+                    <ImageIcon size={15} /> <span>Save as Image</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="topbar-dropdown-wrap">
+              <button
+                className={`icon-btn ${openMenu === 'more' ? 'active' : ''}`}
+                title="More"
+                onClick={() => toggleMenu('more')}
+              >
+                <MoreVertical size={16} />
+              </button>
+
+              {openMenu === 'more' && (
+                <div className="topbar-dropdown-menu">
+                  <button className="dropdown-item" onClick={() => runAction(onFullscreenPreview)}>
+                    <Maximize2 size={15} /> <span>Fullscreen View</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onOpenDrafts)}>
+                    <FolderOpen size={15} color="#38bdf8" /> <span>My Drafts</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onOpenAdp)}>
+                    <FolderOpen size={15} /> <span>Open .adp</span>
+                  </button>
+                  {canInstallApp && (
+                    <button className="dropdown-item" onClick={() => runAction(onInstallApp)}>
+                      <Download size={15} color="#38bdf8" /> <span>Install App</span>
+                    </button>
+                  )}
+                  <button className="dropdown-item" onClick={() => runAction(onOpenWatermark)}>
+                    <Stamp size={15} color={watermarkEnabled ? '#38bdf8' : '#94a3b8'} />
+                    <span>Watermark: {watermarkEnabled ? 'On' : 'Off'}</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onToggleAutoSave)}>
+                    <CheckCircle2 size={15} color={autoSaveEnabled ? '#38bdf8' : '#64748b'} />
+                    <span>Auto Save: {autoSaveEnabled ? 'On' : 'Off'}</span>
+                  </button>
+                  <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onBackupData)}>
+                    <FileArchive size={15} color="#38bdf8" />
+                    <span>{backupBusy ? 'Working...' : 'Backup Data (.zip)'}</span>
+                  </button>
+                  <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onRestoreData)}>
+                    <Upload size={15} color="#86efac" />
+                    <span>Restore Backup</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="topbar-row-2">
         <div className="edit-pill">
-          <button
-            className="btn-edit"
-            onClick={onEditSelected}
-            disabled={!editEnabled}
-            style={{ opacity: editEnabled ? 1 : 0.45 }}
-          >
-            <Edit3 size={12} /> Edit
-          </button>
+          {!shapeBuilderMode && (
+            <button
+              className="btn-edit"
+              onClick={onEditSelected}
+              disabled={!editEnabled}
+              style={{ opacity: editEnabled ? 1 : 0.45 }}
+            >
+              <Edit3 size={12} /> Edit
+            </button>
+          )}
           <button
             className="btn-del"
             onClick={onDeleteSelected}

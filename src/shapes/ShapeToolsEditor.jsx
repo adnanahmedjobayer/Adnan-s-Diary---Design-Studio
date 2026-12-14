@@ -3,15 +3,15 @@ import {
   ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
   FlipHorizontal, FlipVertical, Pipette, X
 } from 'lucide-react';
-import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../../utils/moodFilters';
-import { dataUrlToBlobUrl, showToast } from '../../utils/mediaCache';
-import { SHAPE_BLEND_MODES } from '../../shapes/shapeCatalog';
-import StepperSlider from './StepperSlider';
-import ColorPickerStrip from '../../color/ColorPickerStrip';
+import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../utils/moodFilters';
+import { dataUrlToBlobUrl, showToast } from '../utils/mediaCache';
+import { SHAPE_BLEND_MODES } from './shapeCatalog';
+import StepperSlider from '../components/panels/StepperSlider';
+import ColorPickerStrip from '../color/ColorPickerStrip';
 
 function computeRelativeAlign(layerId, axis, edge) {
-  const canvasEl = document.querySelector('.canvas-box');
-  const layerEl = document.querySelector(`[data-layer-id="${layerId}"]`);
+  const canvasEl = document.querySelector('.canvas-workspace .canvas-box');
+  const layerEl = canvasEl ? canvasEl.querySelector(`[data-layer-id="${layerId}"]`) : null;
   if (!canvasEl || !layerEl) {
     if (edge === 'center') return axis === 'x' ? { x: 50 } : { y: 50 };
     if (edge === 'start') return axis === 'x' ? { x: 16 } : { y: 14 };
@@ -128,7 +128,7 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
     if (!enabled) {
       patch({
         eraseColorEnabled: false,
-        src: baseSrc
+        src: dataUrlToBlobUrl(baseSrc)
       });
       return;
     }
@@ -139,12 +139,12 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
       const outUrl = await processEraseColor(baseSrc, col, tol, sm);
       if (seq !== ecSeqRef.current) return;
       patch({
-        rawSrc: baseSrc,
+        rawSrc: dataUrlToBlobUrl(baseSrc),
         eraseColorEnabled: true,
         eraseColor: col,
         eraseTolerance: tol,
         eraseSmooth: sm,
-        src: outUrl
+        src: dataUrlToBlobUrl(outUrl)
       });
     } catch {
       showToast('Failed to process image', 'error');
@@ -442,17 +442,19 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
   }
 
   if (tool === 'size') {
-    const domH = typeof document !== "undefined" ? document.querySelector(`[data-layer-id="${layer.id}"]`)?.offsetHeight : null;
+    const domH = typeof document !== 'undefined'
+      ? document.querySelector(`.canvas-workspace [data-layer-id="${layer.id}"]`)?.offsetHeight
+      : null;
     const curH = Math.round(layer.height || domH || layer.width || 110);
     return (
       <div className="px-editor-body">
         <StepperSlider label="Width" value={Math.round(layer.width || 110)} min={20} max={360} unit="px" onChange={(v) => patch({ width: v })} />
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <div style={{ flex: 1 }}>
             <StepperSlider label="Height" value={curH} min={20} max={360} unit="px" onChange={(v) => patch({ height: v })} />
           </div>
           {layer.type !== 'shape' && layer.height && (
-            <button className="chip-btn" style={{ padding: "4px 8px", fontSize: 10, marginTop: 6, borderColor: "#38bdf8", color: "#38bdf8" }} onClick={() => patch({ height: null })}>
+            <button className="chip-btn" style={{ padding: '4px 8px', fontSize: 10, marginTop: 6, borderColor: '#38bdf8', color: '#38bdf8' }} onClick={() => patch({ height: null })}>
               Auto
             </button>
           )}
@@ -526,9 +528,10 @@ export default function ShapeToolsEditor({ tool, layer, updateLayer }) {
   }
 
   if (tool === 'opacity') {
+    const defOp = layer.type === 'shape' ? 0.85 : 1;
     return (
       <div className="px-editor-body">
-        <StepperSlider label="Opacity" value={Math.round((layer.opacity ?? 0.85) * 100)} min={5} max={100} unit="%" onChange={(v) => patch({ opacity: v / 100 })} />
+        <StepperSlider label="Opacity" value={Math.round((layer.opacity ?? defOp) * 100)} min={5} max={100} unit="%" onChange={(v) => patch({ opacity: v / 100 })} />
       </div>
     );
   }

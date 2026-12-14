@@ -4,11 +4,6 @@ import TopBar from './components/TopBar';
 import CanvasArea from './components/CanvasArea';
 import MiddleStrip from './components/MiddleStrip';
 import BottomNav from './components/BottomNav';
-import {
-  getDefaultThemeList,
-  loadDefaultAdpTheme,
-  loadDefaultThemePreviews
-} from './library/default-themes/loadThemes';
 import { getLibraryFonts, registerLibraryFonts } from './library/fonts/loadFonts';
 import { registerAllUserFonts, saveUserFont, saveUserImageAsset } from './utils/userLibrary';
 import {
@@ -17,10 +12,8 @@ import {
   markInstallPopupDismissed,
   shouldAutoShowInstallPopup,
   subscribeInstallReady,
-  subscribeOfflineProgress,
   triggerPwaInstall
 } from './utils/pwa';
-import { createAdpBlob, parseAdpFile } from './utils/adpHandler';
 import { saveAutoProject, loadAutoProject, clearAutoProject } from './utils/autoSave';
 import { dataUrlToBlobUrl, showToast, subscribeToast } from './utils/mediaCache';
 import {
@@ -30,13 +23,6 @@ import {
   subscribeDrafts
 } from './utils/projectDrafts';
 import { registerCanvasSampler } from './color/colorPalette';
-import { analyzeDesign } from './utils/designCoach';
-import {
-  svgShapeToImage,
-  drawSingleLayerToCtx,
-  renderCanvasToElement,
-  captureTransparentDesign
-} from './utils/canvasExporter';
 import {
   DEFAULT_WATERMARK,
   loadWatermarkConfig,
@@ -50,9 +36,8 @@ const BgCropModal = lazy(() => import('./components/panels/BgCropModal'));
 const DraftsModal = lazy(() => import('./components/panels/DraftsModal'));
 const CommunityModal = lazy(() => import('./online/CommunityModal'));
 const QuotesModal = lazy(() => import('./online/QuotesModal'));
-const ShapeBuilderModal = lazy(() => import('./shapes/ShapeStudioModal'));
+const InlineShapeStudio = lazy(() => import('./shapes/build/InlineShapeStudio'));
 const WatermarkModal = lazy(() => import('./components/panels/WatermarkModal'));
-const DesignCoachModal = lazy(() => import('./components/DesignCoachModal'));
 const ImageEraserModal = lazy(() => import('./components/panels/ImageEraserModal'));
 
 const USER_SHAPES_KEY = 'adnans_user_custom_shapes_v1';
@@ -82,52 +67,38 @@ const OBJECT_SHARED_STYLE_KEYS = [
 const SHAPE_ONLY_STYLE_KEYS = ['color', 'strokeDash', 'shapeFillOff'];
 const MEDIA_ONLY_STYLE_KEYS = ['colorizeEnabled', 'colorizeColor', 'colorizeIntensity', 'moodFilter', 'borderRadius'];
 
-const getDefaultFont = () => {
-  const libFonts = getLibraryFonts();
-  return libFonts[0]?.name || 'sans-serif';
-};
-
+const getDefaultFont = () => getLibraryFonts()[0]?.name || 'sans-serif';
 const DEFAULT_CANVAS_SIZE = { width: 1080, height: 1080 };
 
 const shallowObjEqual = (a, b) => {
   if (a === b) return true;
   if (!a || !b) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
+  const keysA = Object.keys(a), keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
-  for (const k of keysA) {
-    if (a[k] !== b[k]) return false;
-  }
+  for (const k of keysA) if (a[k] !== b[k]) return false;
   return true;
 };
 
 const cloneSnap = (bg, lys, cs) => ({
   bgConfig: { ...bg },
-  layers: lys.map((l) =>
-    l.customShape ? { ...l, customShape: { ...l.customShape } } : { ...l }
-  ),
+  layers: lys.map((l) => (l.customShape ? { ...l, customShape: { ...l.customShape } } : { ...l })),
   canvasSize: { ...(cs || DEFAULT_CANVAS_SIZE) }
 });
 
 const snapsEqual = (a, b) => {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (!shallowObjEqual(a.canvasSize, b.canvasSize)) return false;
-  if (!shallowObjEqual(a.bgConfig, b.bgConfig)) return false;
+  if (!shallowObjEqual(a.canvasSize, b.canvasSize) || !shallowObjEqual(a.bgConfig, b.bgConfig)) return false;
   if (a.layers.length !== b.layers.length) return false;
   for (let i = 0; i < a.layers.length; i++) {
-    const la = a.layers[i];
-    const lb = b.layers[i];
+    const la = a.layers[i], lb = b.layers[i];
     if (la === lb) continue;
-    const keysA = Object.keys(la);
-    const keysB = Object.keys(lb);
+    const keysA = Object.keys(la), keysB = Object.keys(lb);
     if (keysA.length !== keysB.length) return false;
     for (const k of keysA) {
       if (k === 'customShape') {
         if (!shallowObjEqual(la.customShape, lb.customShape)) return false;
-      } else if (la[k] !== lb[k]) {
-        return false;
-      }
+      } else if (la[k] !== lb[k]) return false;
     }
   }
   return true;
@@ -197,11 +168,10 @@ function ModalLoadingFallback() {
 export default function App() {
   const canvasRef = useRef(null);
   const galleryInputRef = useRef(null);
-  const stickerInputRef = useRef(null);
   const adpInputRef = useRef(null);
   const backupInputRef = useRef(null);
 
-  const [defaultThemes, setDefaultThemes] = useState(() => getDefaultThemeList());
+  const [defaultThemes, setDefaultThemes] = useState([]);
   const [activeTab, setActiveTab] = useState(0);
   const [canvasSize, setCanvasSize] = useState(DEFAULT_CANVAS_SIZE);
   const [bgConfig, setBgConfig] = useState(INITIAL_BG);
@@ -236,6 +206,9 @@ export default function App() {
   const [confirmDialog, setConfirmDialog] = useState(null);
 
   const [drafts, setDrafts] = useState([]);
+  const draftsRef = useRef([]);
+  draftsRef.current = drafts;
+
   const [draftsModalOpen, setDraftsModalOpen] = useState(false);
   const [draftNameModal, setDraftNameModal] = useState(false);
   const [draftNameValue, setDraftNameValue] = useState('');
@@ -246,18 +219,14 @@ export default function App() {
 
   const [watermark, setWatermark] = useState(DEFAULT_WATERMARK);
   const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
-  const [coachOpen, setCoachOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [bootSplash, setBootSplash] = useState('show');
-  const [offlineSync, setOfflineSync] = useState({ active: false, done: false, percent: 0 });
-  const [readyNotice, setReadyNotice] = useState(false);
   const [canInstall, setCanInstall] = useState(() => canShowNativeInstall());
   const [installPopupOpen, setInstallPopupOpen] = useState(false);
   const [toast, setToast] = useState(null);
   const [onlineUser, setOnlineUser] = useState(null);
   const [communityOpen, setCommunityOpen] = useState(false);
   const [quotesOpen, setQuotesOpen] = useState(false);
-  const [coachIssueCount, setCoachIssueCount] = useState(0);
 
   const [adpNameModal, setAdpNameModal] = useState(null);
   const [adpNameDraft, setAdpNameDraft] = useState('');
@@ -286,6 +255,7 @@ export default function App() {
   const latestStateRef = useRef({ bgConfig: INITIAL_BG, layers: INITIAL_LAYERS, canvasSize: DEFAULT_CANVAS_SIZE });
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const authInitRef = useRef(false);
 
   const selectedLayer = layers.find((l) => l.id === selectedId) || null;
   const ratio = (canvasSize.width || 1080) / (canvasSize.height || 1080);
@@ -305,15 +275,6 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        setCoachIssueCount(analyzeDesign({ bgConfig, layers }).issues.length);
-      } catch {}
-    }, 450);
-    return () => clearTimeout(timer);
-  }, [bgConfig, layers]);
-
   const isZoomed = zoom > 1 || pan.x !== 0 || pan.y !== 0;
 
   useEffect(() => {
@@ -321,25 +282,13 @@ export default function App() {
     registerAllUserFonts();
     loadWatermarkConfig().then(setWatermark);
     getAllDrafts().then(setDrafts);
-    const unsubDrafts = subscribeDrafts(() => {
-      getAllDrafts().then(setDrafts);
-    });
+    const unsubDrafts = subscribeDrafts(() => getAllDrafts().then(setDrafts));
 
-    let unsubAuth = null;
-    let authCancelled = false;
-    const authTimer = setTimeout(() => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      import('./online/firebaseClient')
-        .then(({ subscribeAuth }) => {
-          if (!authCancelled) unsubAuth = subscribeAuth(setOnlineUser);
-        })
-        .catch(() => {});
-    }, 900);
-
-    registerCanvasSampler(() => {
+    registerCanvasSampler(async () => {
       const st = latestStateRef.current;
       const r = (st.canvasSize?.width || 1080) / (st.canvasSize?.height || 1080);
       const pw = r >= 1 ? 330 : Math.max(140, Math.round(330 * r));
+      const { renderCanvasToElement } = await import('./utils/canvasExporter');
       return renderCanvasToElement({
         canvasSize: st.canvasSize,
         bgConfig: st.bgConfig,
@@ -350,63 +299,60 @@ export default function App() {
     });
 
     return () => {
-      authCancelled = true;
-      clearTimeout(authTimer);
-      unsubAuth?.();
       unsubDrafts();
       registerCanvasSampler(null);
     };
   }, []);
 
   useEffect(() => {
-    const t1 = setTimeout(() => setBootSplash('hiding'), 420);
-    const t2 = setTimeout(() => setBootSplash('gone'), 720);
+    if ((!communityOpen && !quotesOpen) || authInitRef.current) return;
+    authInitRef.current = true;
+    import('./online/firebaseClient')
+      .then(({ subscribeAuth }) => subscribeAuth(setOnlineUser))
+      .catch(() => {});
+  }, [communityOpen, quotesOpen]);
+
+  useEffect(() => {
+    const t1 = setTimeout(() => setBootSplash('hiding'), 220);
+    const t2 = setTimeout(() => setBootSplash('gone'), 480);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, []);
 
   useEffect(() => {
-    let sawActive = false;
-    let hideTimer = null;
-    const unsubOff = subscribeOfflineProgress((st) => {
-      setOfflineSync(st);
-      if (st.active) sawActive = true;
-      if (st.done && sawActive) {
-        setReadyNotice(true);
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(() => setReadyNotice(false), 2000);
-      }
-    });
     const checkInstall = () => {
       setCanInstall(canShowNativeInstall());
-      if (shouldAutoShowInstallPopup()) {
-        setInstallPopupOpen(true);
-      }
+      if (shouldAutoShowInstallPopup()) setInstallPopupOpen(true);
     };
     const unsubInst = subscribeInstallReady(checkInstall);
     const initCheckTimer = setTimeout(checkInstall, 900);
     return () => {
-      unsubOff();
       unsubInst();
-      clearTimeout(hideTimer);
       clearTimeout(initCheckTimer);
     };
   }, []);
 
   useEffect(() => {
     let active = true;
-    const list = getDefaultThemeList();
-    if (!list.length) return;
     const startTimer = setTimeout(() => {
-      loadDefaultThemePreviews(list, (updatedItem, idx) => {
-        if (!active) return;
-        setDefaultThemes((prev) => {
-          if (!prev[idx]) return prev;
-          const next = [...prev];
-          next[idx] = updatedItem;
-          return next;
-        });
-      });
-    }, 120);
+      import('./library/default-themes/loadThemes')
+        .then(({ getDefaultThemeList, loadDefaultThemePreviews }) => {
+          if (!active) return;
+          const list = getDefaultThemeList();
+          setDefaultThemes(list);
+          if (list.length) {
+            loadDefaultThemePreviews(list, (updatedItem, idx) => {
+              if (!active) return;
+              setDefaultThemes((prev) => {
+                if (!prev[idx]) return prev;
+                const next = [...prev];
+                next[idx] = updatedItem;
+                return next;
+              });
+            });
+          }
+        })
+        .catch(() => {});
+    }, 350);
     return () => {
       active = false;
       clearTimeout(startTimer);
@@ -417,42 +363,31 @@ export default function App() {
     let mounted = true;
     loadAutoProject().then((saved) => {
       if (!mounted) return;
-      if (saved && Array.isArray(saved.layers) && saved.bgConfig) {
-        setRecoveryData(saved);
-      } else {
-        setAutoSaveReady(true);
-      }
+      if (saved && Array.isArray(saved.layers) && saved.bgConfig) setRecoveryData(saved);
+      else setAutoSaveReady(true);
     });
     return () => { mounted = false; };
   }, []);
 
   useEffect(() => {
     latestStateRef.current = { bgConfig, layers, canvasSize };
-
     if (skipHistoryRef.current) {
       skipHistoryRef.current = false;
       return;
     }
-
     const prevSnap = committedRef.current;
-    if (
-      bgConfig === prevSnap.bgConfig &&
-      layers === prevSnap.layers &&
-      canvasSize === prevSnap.canvasSize
-    ) {
+    if (bgConfig === prevSnap.bgConfig && layers === prevSnap.layers && canvasSize === prevSnap.canvasSize) {
       if (pendingHistoryRef.current) {
         pendingHistoryRef.current = false;
         setHasPendingHistory(false);
       }
       return;
     }
-
     if (autoSaveEnabled) setHasAutoSavedWork(true);
     if (!pendingHistoryRef.current) {
       pendingHistoryRef.current = true;
       setHasPendingHistory(true);
     }
-
     clearTimeout(historyTimerRef.current);
     historyTimerRef.current = setTimeout(() => {
       const currentSnap = cloneSnap(bgConfig, layers, canvasSize);
@@ -464,31 +399,22 @@ export default function App() {
       pendingHistoryRef.current = false;
       setHasPendingHistory(false);
     }, 300);
-
     return () => clearTimeout(historyTimerRef.current);
   }, [bgConfig, layers, canvasSize, autoSaveEnabled]);
 
   useEffect(() => {
     if (!autoSaveReady || !autoSaveEnabled) return;
-    const timer = setTimeout(() => {
-      saveAutoProject(bgConfig, layers, canvasSize);
-    }, 450);
+    const timer = setTimeout(() => saveAutoProject(bgConfig, layers, canvasSize), 450);
     return () => clearTimeout(timer);
   }, [bgConfig, layers, canvasSize, autoSaveReady, autoSaveEnabled]);
 
   useEffect(() => {
     const flushSave = () => {
       if (autoSaveReady && autoSaveEnabled) {
-        saveAutoProject(
-          latestStateRef.current.bgConfig,
-          latestStateRef.current.layers,
-          latestStateRef.current.canvasSize
-        );
+        saveAutoProject(latestStateRef.current.bgConfig, latestStateRef.current.layers, latestStateRef.current.canvasSize);
       }
     };
-    const onVisChange = () => {
-      if (document.visibilityState === 'hidden') flushSave();
-    };
+    const onVisChange = () => { if (document.visibilityState === 'hidden') flushSave(); };
     window.addEventListener('pagehide', flushSave);
     document.addEventListener('visibilitychange', onVisChange);
     return () => {
@@ -498,26 +424,16 @@ export default function App() {
   }, [autoSaveReady, autoSaveEnabled]);
 
   const handleTabChange = useCallback((nextTab) => {
-    if (nextTab === 4) {
-      setCommunityOpen(true);
-      return;
-    }
+    if (nextTab === 4) { setCommunityOpen(true); return; }
     setActiveTab(nextTab);
     const curLayers = latestStateRef.current.layers;
     const curSel = curLayers.find((l) => l.id === selectedIdRef.current) || null;
-    if (nextTab === 1) {
-      if (!curSel || curSel.type !== 'text') {
-        const lastText = [...curLayers].reverse().find((l) => l.type === 'text' && l.visible !== false && !l.locked);
-        if (lastText) setSelectedId(lastText.id);
-      }
-    } else if (nextTab === 2) {
-      const isObj = curSel && (curSel.type === 'shape' || curSel.type === 'sticker' || curSel.type === 'image');
-      if (!isObj) {
-        const lastObj = [...curLayers].reverse().find(
-          (l) => (l.type === 'shape' || l.type === 'sticker' || l.type === 'image') && l.visible !== false && !l.locked
-        );
-        if (lastObj) setSelectedId(lastObj.id);
-      }
+    if (nextTab === 1 && (!curSel || curSel.type !== 'text')) {
+      const lastText = [...curLayers].reverse().find((l) => l.type === 'text' && l.visible !== false && !l.locked);
+      if (lastText) setSelectedId(lastText.id);
+    } else if (nextTab === 2 && (!curSel || (curSel.type !== 'shape' && curSel.type !== 'sticker' && curSel.type !== 'image'))) {
+      const lastObj = [...curLayers].reverse().find((l) => (l.type === 'shape' || l.type === 'sticker' || l.type === 'image') && l.visible !== false && !l.locked);
+      if (lastObj) setSelectedId(lastObj.id);
     }
   }, []);
 
@@ -542,10 +458,10 @@ export default function App() {
   const handleOpenLayerCrop = async () => {
     if (!selectedLayer) return;
     if (selectedLayer.type === 'image' || selectedLayer.type === 'sticker') {
-      if (!selectedLayer.src) return;
-      setLayerCropSrc({ id: selectedLayer.id, src: selectedLayer.src, wasShape: false });
+      if (selectedLayer.src) setLayerCropSrc({ id: selectedLayer.id, src: selectedLayer.src, wasShape: false });
     } else if (selectedLayer.type === 'shape') {
       try {
+        const { svgShapeToImage } = await import('./utils/canvasExporter');
         const img = await svgShapeToImage(
           selectedLayer.shapeId,
           selectedLayer.color,
@@ -556,11 +472,9 @@ export default function App() {
           Boolean(selectedLayer.shapeFillOff)
         );
         const w = 600;
-        const aspect = (selectedLayer.height || selectedLayer.width || 110) / (selectedLayer.width || 110);
-        const h = Math.max(100, Math.round(w * aspect));
+        const h = Math.max(100, Math.round(w * ((selectedLayer.height || selectedLayer.width || 110) / (selectedLayer.width || 110))));
         const off = document.createElement('canvas');
-        off.width = w;
-        off.height = h;
+        off.width = w; off.height = h;
         off.getContext('2d').drawImage(img, 0, 0, w, h);
         setLayerCropSrc({ id: selectedLayer.id, src: off.toDataURL('image/png'), wasShape: true });
       } catch {
@@ -570,22 +484,15 @@ export default function App() {
   };
 
   const handleOpenLayerEraser = () => {
-    if (!selectedLayer || (selectedLayer.type !== 'image' && selectedLayer.type !== 'sticker')) return;
-    if (!selectedLayer.src) return;
-    setLayerEraserTarget({
-      id: selectedLayer.id,
-      src: selectedLayer.src,
-      rawSrc: selectedLayer.rawSrc || selectedLayer.src
-    });
+    if (!selectedLayer || (selectedLayer.type !== 'image' && selectedLayer.type !== 'sticker') || !selectedLayer.src) return;
+    setLayerEraserTarget({ id: selectedLayer.id, src: selectedLayer.src, rawSrc: selectedLayer.rawSrc || selectedLayer.src });
   };
 
   const handleCopyStyle = (layer) => {
     if (!layer) return;
     if (layer.type === 'text') {
       const data = {};
-      TEXT_STYLE_KEYS.forEach((k) => {
-        if (layer[k] !== undefined) data[k] = layer[k];
-      });
+      TEXT_STYLE_KEYS.forEach((k) => { if (layer[k] !== undefined) data[k] = layer[k]; });
       setCopiedStyle({ kind: 'text', data });
     } else {
       const data = {};
@@ -603,28 +510,18 @@ export default function App() {
       return;
     }
     if (targetLayer.type !== 'text' && copiedStyle.kind !== 'text') {
-      const allowedKeys =
-        targetLayer.type === 'shape'
-          ? [...OBJECT_SHARED_STYLE_KEYS, ...SHAPE_ONLY_STYLE_KEYS]
-          : [...OBJECT_SHARED_STYLE_KEYS, ...MEDIA_ONLY_STYLE_KEYS];
+      const allowedKeys = targetLayer.type === 'shape'
+        ? [...OBJECT_SHARED_STYLE_KEYS, ...SHAPE_ONLY_STYLE_KEYS]
+        : [...OBJECT_SHARED_STYLE_KEYS, ...MEDIA_ONLY_STYLE_KEYS];
       const patch = {};
-      allowedKeys.forEach((k) => {
-        if (copiedStyle.data[k] !== undefined) patch[k] = copiedStyle.data[k];
-      });
+      allowedKeys.forEach((k) => { if (copiedStyle.data[k] !== undefined) patch[k] = copiedStyle.data[k]; });
       updateLayer(targetLayer.id, patch);
     }
   };
 
   const requestConfirm = (opts) => setConfirmDialog(opts);
-
   const requestDelete = useCallback((message, onConfirm) => {
-    setConfirmDialog({
-      title: 'Confirm Delete',
-      message,
-      confirmLabel: 'Delete',
-      confirmColor: '#e11d48',
-      onConfirm
-    });
+    setConfirmDialog({ title: 'Confirm Delete', message, confirmLabel: 'Delete', confirmColor: '#e11d48', onConfirm });
   }, []);
 
   const handleMergeLayers = (ids) => {
@@ -641,42 +538,19 @@ export default function App() {
         onCancel: () => resolve(false),
         onConfirm: async () => {
           try {
-            const cw = canvasSize.width || 1080;
-            const ch = canvasSize.height || 1080;
+            const { drawSingleLayerToCtx } = await import('./utils/canvasExporter');
+            const cw = canvasSize.width || 1080, ch = canvasSize.height || 1080;
             const liveW = canvasRef.current?.clientWidth || previewW;
-            const scale = cw / liveW;
-
             const off = document.createElement('canvas');
-            off.width = cw;
-            off.height = ch;
+            off.width = cw; off.height = ch;
             const ctx = off.getContext('2d');
-
-            for (const l of targetLayers) {
-              await drawSingleLayerToCtx(ctx, l, cw, ch, scale);
-            }
+            for (const l of targetLayers) await drawSingleLayerToCtx(ctx, l, cw, ch, cw / liveW);
 
             const mergedUrl = dataUrlToBlobUrl(off.toDataURL('image/png'));
             let lastSelectedIdx = 0;
-            layers.forEach((l, idx) => {
-              if (idSet.has(l.id)) lastSelectedIdx = idx;
-            });
-
-            const insertAt = layers
-              .slice(0, lastSelectedIdx + 1)
-              .filter((l) => !idSet.has(l.id)).length;
-
-            const mergedLayer = {
-              id: uid(),
-              type: 'image',
-              label: `Merged (${targetLayers.length})`,
-              src: mergedUrl,
-              x: 50,
-              y: 50,
-              width: liveW,
-              opacity: 1,
-              z: lastSelectedIdx + 10
-            };
-
+            layers.forEach((l, idx) => { if (idSet.has(l.id)) lastSelectedIdx = idx; });
+            const insertAt = layers.slice(0, lastSelectedIdx + 1).filter((l) => !idSet.has(l.id)).length;
+            const mergedLayer = { id: uid(), type: 'image', label: `Merged (${targetLayers.length})`, src: mergedUrl, x: 50, y: 50, width: liveW, opacity: 1, z: lastSelectedIdx + 10 };
             const remaining = layers.filter((l) => !idSet.has(l.id));
             remaining.splice(insertAt, 0, mergedLayer);
             setLayers(remaining);
@@ -724,12 +598,8 @@ export default function App() {
     skipHistoryRef.current = true;
     pendingHistoryRef.current = false;
     committedRef.current = cloneSnap(nextBg, nextLayers, nextSize);
-    setHistory([]);
-    setFuture([]);
-    setHasPendingHistory(false);
-    setZoomMode(false);
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    setHistory([]); setFuture([]); setHasPendingHistory(false);
+    setZoomMode(false); setZoom(1); setPan({ x: 0, y: 0 });
   };
 
   const handleAcceptRecovery = () => {
@@ -741,17 +611,11 @@ export default function App() {
     const nextSize = { ...(recoveryData.canvasSize || DEFAULT_CANVAS_SIZE) };
     const snap = cloneSnap(hydrated.bg, hydrated.layers, nextSize);
     committedRef.current = snap;
-    setBgConfig(snap.bgConfig);
-    setLayers(snap.layers);
-    setCanvasSize(snap.canvasSize);
+    setBgConfig(snap.bgConfig); setLayers(snap.layers); setCanvasSize(snap.canvasSize);
     const first = snap.layers.find((l) => l.type === 'text') || snap.layers[0];
     setSelectedId(first ? first.id : null);
-    setHistory([]);
-    setFuture([]);
-    setHasPendingHistory(false);
-    setHasAutoSavedWork(true);
-    setRecoveryData(null);
-    setAutoSaveReady(true);
+    setHistory([]); setFuture([]); setHasPendingHistory(false);
+    setHasAutoSavedWork(true); setRecoveryData(null); setAutoSaveReady(true);
   };
 
   const handleDeclineRecovery = () => {
@@ -765,10 +629,7 @@ export default function App() {
     setAutoSaveEnabled((prev) => {
       const next = !prev;
       localStorage.setItem('adnans_autosave_pref', String(next));
-      if (!next) {
-        clearAutoProject();
-        setHasAutoSavedWork(false);
-      }
+      if (!next) { clearAutoProject(); setHasAutoSavedWork(false); }
       return next;
     });
   }, []);
@@ -777,37 +638,21 @@ export default function App() {
     clearTimeout(historyTimerRef.current);
     const st = latestStateRef.current;
     const currentSnap = cloneSnap(st.bgConfig, st.layers, st.canvasSize);
-
     if (!snapsEqual(currentSnap, committedRef.current)) {
-      const target = cloneSnap(
-        committedRef.current.bgConfig,
-        committedRef.current.layers,
-        committedRef.current.canvasSize
-      );
-      skipHistoryRef.current = true;
-      pendingHistoryRef.current = false;
+      const target = cloneSnap(committedRef.current.bgConfig, committedRef.current.layers, committedRef.current.canvasSize);
+      skipHistoryRef.current = true; pendingHistoryRef.current = false;
       setFuture((prev) => [...prev.slice(-30), currentSnap]);
-      setLayers(target.layers);
-      setBgConfig(target.bgConfig);
-      setCanvasSize(target.canvasSize);
+      setLayers(target.layers); setBgConfig(target.bgConfig); setCanvasSize(target.canvasSize);
       setHasPendingHistory(false);
       return;
     }
-
     setHistory((prev) => {
       if (!prev.length) return prev;
-      const last = cloneSnap(
-        prev[prev.length - 1].bgConfig,
-        prev[prev.length - 1].layers,
-        prev[prev.length - 1].canvasSize
-      );
-      skipHistoryRef.current = true;
-      pendingHistoryRef.current = false;
+      const last = cloneSnap(prev[prev.length - 1].bgConfig, prev[prev.length - 1].layers, prev[prev.length - 1].canvasSize);
+      skipHistoryRef.current = true; pendingHistoryRef.current = false;
       committedRef.current = last;
       setFuture((f) => [...f.slice(-30), currentSnap]);
-      setLayers(last.layers);
-      setBgConfig(last.bgConfig);
-      setCanvasSize(last.canvasSize);
+      setLayers(last.layers); setBgConfig(last.bgConfig); setCanvasSize(last.canvasSize);
       setHasPendingHistory(false);
       return prev.slice(0, -1);
     });
@@ -817,21 +662,13 @@ export default function App() {
     clearTimeout(historyTimerRef.current);
     const st = latestStateRef.current;
     const currentSnap = cloneSnap(st.bgConfig, st.layers, st.canvasSize);
-
     setFuture((prev) => {
       if (!prev.length) return prev;
-      const next = cloneSnap(
-        prev[prev.length - 1].bgConfig,
-        prev[prev.length - 1].layers,
-        prev[prev.length - 1].canvasSize
-      );
-      skipHistoryRef.current = true;
-      pendingHistoryRef.current = false;
+      const next = cloneSnap(prev[prev.length - 1].bgConfig, prev[prev.length - 1].layers, prev[prev.length - 1].canvasSize);
+      skipHistoryRef.current = true; pendingHistoryRef.current = false;
       committedRef.current = next;
       setHistory((h) => [...h.slice(-30), currentSnap]);
-      setLayers(next.layers);
-      setBgConfig(next.bgConfig);
-      setCanvasSize(next.canvasSize);
+      setLayers(next.layers); setBgConfig(next.bgConfig); setCanvasSize(next.canvasSize);
       setHasPendingHistory(false);
       return prev.slice(0, -1);
     });
@@ -840,13 +677,7 @@ export default function App() {
   const handleCopyLayer = (id) => {
     const target = layers.find((l) => l.id === id);
     if (!target) return;
-    const copy = {
-      ...target,
-      ...(target.customShape ? { customShape: { ...target.customShape } } : {}),
-      id: uid(),
-      x: Math.min(92, target.x + 5),
-      y: Math.min(92, target.y + 5)
-    };
+    const copy = { ...target, ...(target.customShape ? { customShape: { ...target.customShape } } : {}), id: uid(), x: Math.min(92, target.x + 5), y: Math.min(92, target.y + 5) };
     setLayers((prev) => [...prev, copy]);
     setSelectedId(copy.id);
   };
@@ -856,30 +687,22 @@ export default function App() {
     if (idx === -1) return;
     const copy = [...layers];
     const [item] = copy.splice(idx, 1);
-    if (direction === 'front') copy.push(item);
-    else copy.unshift(item);
+    if (direction === 'front') copy.push(item); else copy.unshift(item);
     setLayers(copy);
   };
 
   const executeApplyTheme = async (theme) => {
     try {
+      const { loadDefaultAdpTheme } = await import('./library/default-themes/loadThemes');
       const loaded = await loadDefaultAdpTheme(theme.adpUrl);
-      setGroupIds([]);
-      setActiveDraftId(null);
+      setGroupIds([]); setActiveDraftId(null);
       const nextSize = loaded.canvasSize || DEFAULT_CANVAS_SIZE;
-      const rawCloned = loaded.layers.map((l) => ({
-        ...l,
-        ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
-        id: uid()
-      }));
+      const rawCloned = loaded.layers.map((l) => ({ ...l, ...(l.customShape ? { customShape: { ...l.customShape } } : {}), id: uid() }));
       const hydrated = hydrateProjectForLiveState(loaded.bg, rawCloned);
-      const cloned = hydrated.layers;
-      resetProjectHistoryAndZoom(hydrated.bg, cloned, nextSize);
-      setBgConfig(hydrated.bg);
-      setCanvasSize(nextSize);
-      setLayers(cloned);
-      const txt = cloned.find((l) => l.type === 'text');
-      setSelectedId(txt ? txt.id : cloned[0]?.id || null);
+      resetProjectHistoryAndZoom(hydrated.bg, hydrated.layers, nextSize);
+      setBgConfig(hydrated.bg); setCanvasSize(nextSize); setLayers(hydrated.layers);
+      const txt = hydrated.layers.find((l) => l.type === 'text');
+      setSelectedId(txt ? txt.id : hydrated.layers[0]?.id || null);
       if (autoSaveEnabled) setHasAutoSavedWork(true);
     } catch (err) {
       showToast('Failed to load theme: ' + err.message, 'error');
@@ -888,23 +711,16 @@ export default function App() {
 
   const executeImportAdp = async (buffer) => {
     try {
+      const { parseAdpFile } = await import('./utils/adpHandler');
       const loaded = await parseAdpFile(buffer);
-      setGroupIds([]);
-      setActiveDraftId(null);
+      setGroupIds([]); setActiveDraftId(null);
       const nextSize = loaded.canvasSize || DEFAULT_CANVAS_SIZE;
-      const rawCloned = loaded.layers.map((l) => ({
-        ...l,
-        ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
-        id: uid()
-      }));
+      const rawCloned = loaded.layers.map((l) => ({ ...l, ...(l.customShape ? { customShape: { ...l.customShape } } : {}), id: uid() }));
       const hydrated = hydrateProjectForLiveState(loaded.bg, rawCloned);
-      const cloned = hydrated.layers;
-      resetProjectHistoryAndZoom(hydrated.bg, cloned, nextSize);
-      setBgConfig(hydrated.bg);
-      setCanvasSize(nextSize);
-      setLayers(cloned);
-      const txt = cloned.find((l) => l.type === 'text');
-      setSelectedId(txt ? txt.id : cloned[0]?.id || null);
+      resetProjectHistoryAndZoom(hydrated.bg, hydrated.layers, nextSize);
+      setBgConfig(hydrated.bg); setCanvasSize(nextSize); setLayers(hydrated.layers);
+      const txt = hydrated.layers.find((l) => l.type === 'text');
+      setSelectedId(txt ? txt.id : hydrated.layers[0]?.id || null);
       if (autoSaveEnabled) setHasAutoSavedWork(true);
     } catch (err) {
       showToast(err.message, 'error');
@@ -912,10 +728,7 @@ export default function App() {
   };
 
   const handleApplyTheme = async (theme) => {
-    if (autoSaveEnabled && hasAutoSavedWork) {
-      setConfirmThemeSwitch({ type: 'defaultTheme', theme });
-      return;
-    }
+    if (autoSaveEnabled && hasAutoSavedWork) { setConfirmThemeSwitch({ type: 'defaultTheme', theme }); return; }
     await executeApplyTheme(theme);
   };
 
@@ -924,11 +737,8 @@ export default function App() {
     if (!file) return;
     try {
       const buffer = await file.arrayBuffer();
-      if (autoSaveEnabled && hasAutoSavedWork) {
-        setConfirmThemeSwitch({ type: 'adpBuffer', buffer, name: file.name });
-      } else {
-        await executeImportAdp(buffer);
-      }
+      if (autoSaveEnabled && hasAutoSavedWork) setConfirmThemeSwitch({ type: 'adpBuffer', buffer, name: file.name });
+      else await executeImportAdp(buffer);
     } finally {
       e.target.value = '';
     }
@@ -940,24 +750,20 @@ export default function App() {
     setConfirmThemeSwitch(null);
     if (saveFirst) {
       pendingAfterDraftRef.current = { kind: 'theme', data: pending };
-      const curDraft = drafts.find((d) => d.id === activeDraftId);
-      setDraftNameValue(curDraft ? curDraft.title : `Draft ${drafts.length + 1}`);
+      const curList = draftsRef.current;
+      const curDraft = curList.find((d) => d.id === activeDraftId);
+      setDraftNameValue(curDraft ? curDraft.title : `Draft ${curList.length + 1}`);
       setDraftNameModal(true);
       return;
     }
-    if (pending.type === 'defaultTheme') {
-      await executeApplyTheme(pending.theme);
-    } else if (pending.type === 'adpBuffer') {
-      await executeImportAdp(pending.buffer);
-    }
+    if (pending.type === 'defaultTheme') await executeApplyTheme(pending.theme);
+    else if (pending.type === 'adpBuffer') await executeImportAdp(pending.buffer);
   };
 
   const handleOpenSaveDraft = useCallback(() => {
-    setDrafts((cur) => {
-      const curDraft = cur.find((d) => d.id === activeDraftId);
-      setDraftNameValue(curDraft ? curDraft.title : `Draft ${cur.length + 1}`);
-      return cur;
-    });
+    const curList = draftsRef.current;
+    const curDraft = curList.find((d) => d.id === activeDraftId);
+    setDraftNameValue(curDraft ? curDraft.title : `Draft ${curList.length + 1}`);
     setDraftNameModal(true);
   }, [activeDraftId]);
 
@@ -965,33 +771,17 @@ export default function App() {
     if (savingDraft) return;
     setSavingDraft(true);
     try {
-      const thumbCanvas = await renderCanvasToElement({
-        canvasSize,
-        bgConfig,
-        layers,
-        liveWidth: canvasRef.current?.clientWidth || previewW,
-        maxThumbDim: 330
-      });
-      const thumbnail = thumbCanvas.toDataURL('image/png');
-      const saved = await saveProjectDraft({
-        id: asNew ? null : activeDraftId,
-        title: draftNameValue || `Draft ${drafts.length + 1}`,
-        thumbnail,
-        bgConfig,
-        layers,
-        canvasSize
-      });
+      const { renderCanvasToElement } = await import('./utils/canvasExporter');
+      const thumbCanvas = await renderCanvasToElement({ canvasSize, bgConfig, layers, liveWidth: canvasRef.current?.clientWidth || previewW, maxThumbDim: 330 });
+      const saved = await saveProjectDraft({ id: asNew ? null : activeDraftId, title: draftNameValue || `Draft ${drafts.length + 1}`, thumbnail: thumbCanvas.toDataURL('image/png'), bgConfig, layers, canvasSize });
       setActiveDraftId(saved.id);
       setDraftNameModal(false);
       showToast('Saved as Draft', 'success');
       const nextAction = pendingAfterDraftRef.current;
       pendingAfterDraftRef.current = null;
       if (nextAction?.kind === 'theme') {
-        if (nextAction.data.type === 'defaultTheme') {
-          await executeApplyTheme(nextAction.data.theme);
-        } else if (nextAction.data.type === 'adpBuffer') {
-          await executeImportAdp(nextAction.data.buffer);
-        }
+        if (nextAction.data.type === 'defaultTheme') await executeApplyTheme(nextAction.data.theme);
+        else if (nextAction.data.type === 'adpBuffer') await executeImportAdp(nextAction.data.buffer);
       } else if (nextAction?.kind === 'draft') {
         executeOpenDraft(nextAction.data);
       }
@@ -1006,27 +796,18 @@ export default function App() {
     if (!draft) return;
     setGroupIds([]);
     const nextSize = { ...(draft.canvasSize || DEFAULT_CANVAS_SIZE) };
-    const rawCloned = (draft.layers || []).map((l) => ({
-      ...l,
-      ...(l.customShape ? { customShape: { ...l.customShape } } : {}),
-      id: l.id || uid()
-    }));
+    const rawCloned = (draft.layers || []).map((l) => ({ ...l, ...(l.customShape ? { customShape: { ...l.customShape } } : {}), id: l.id || uid() }));
     const hydrated = hydrateProjectForLiveState(draft.bgConfig || INITIAL_BG, rawCloned);
-    const cloned = hydrated.layers;
-    resetProjectHistoryAndZoom(hydrated.bg, cloned, nextSize);
-    setBgConfig(hydrated.bg);
-    setCanvasSize(nextSize);
-    setLayers(cloned);
-    const txt = cloned.find((l) => l.type === 'text');
-    setSelectedId(txt ? txt.id : cloned[0]?.id || null);
+    resetProjectHistoryAndZoom(hydrated.bg, hydrated.layers, nextSize);
+    setBgConfig(hydrated.bg); setCanvasSize(nextSize); setLayers(hydrated.layers);
+    const txt = hydrated.layers.find((l) => l.type === 'text');
+    setSelectedId(txt ? txt.id : hydrated.layers[0]?.id || null);
     setActiveDraftId(draft.id);
     setDraftsModalOpen(false);
     if (autoSaveEnabled) setHasAutoSavedWork(true);
   };
 
-  const handleRequestOpenDraft = (draft) => {
-    setConfirmDraftSwitch(draft);
-  };
+  const handleRequestOpenDraft = (draft) => setConfirmDraftSwitch(draft);
 
   const runConfirmedDraftSwitch = async (saveFirst = false) => {
     if (!confirmDraftSwitch) return;
@@ -1034,8 +815,9 @@ export default function App() {
     setConfirmDraftSwitch(null);
     if (saveFirst) {
       pendingAfterDraftRef.current = { kind: 'draft', data: target };
-      const curDraft = drafts.find((d) => d.id === activeDraftId);
-      setDraftNameValue(curDraft ? curDraft.title : `Draft ${drafts.length + 1}`);
+      const curList = draftsRef.current;
+      const curDraft = curList.find((d) => d.id === activeDraftId);
+      setDraftNameValue(curDraft ? curDraft.title : `Draft ${curList.length + 1}`);
       setDraftNameModal(true);
       return;
     }
@@ -1052,159 +834,71 @@ export default function App() {
   const handleAddText = useCallback(() => {
     setGroupIds([]);
     const newId = uid();
-    setLayers((prev) => [
-      ...prev,
-      {
-        id: newId,
-        type: 'text',
-        text: 'New text layer...',
-        font: getDefaultFont(),
-        fontSize: 22,
-        color: '#f8fafc',
-        x: 50,
-        y: 50,
-        width: null,
-        shadow: true,
-        z: prev.length + 10
-      }
-    ]);
-    setSelectedId(newId);
-    setActiveTab(1);
+    setLayers((prev) => [...prev, { id: newId, type: 'text', text: 'New text layer...', font: getDefaultFont(), fontSize: 22, color: '#f8fafc', x: 50, y: 50, width: null, shadow: true, z: prev.length + 10 }]);
+    setSelectedId(newId); setActiveTab(1);
   }, []);
 
   const handleAddShape = (shapeId) => {
     setGroupIds([]);
-    const newShape = {
-      id: uid(),
-      type: 'shape',
-      shapeId,
-      x: 50,
-      y: 50,
-      width: 110,
-      height: 110,
-      color: '#fda4af',
-      opacity: 0.85,
-      z: layers.length + 5
-    };
-    setLayers((prev) => [...prev, newShape]);
-    setSelectedId(newShape.id);
-    setActiveTab(2);
+    const newId = uid();
+    setLayers((prev) => [...prev, { id: newId, type: 'shape', shapeId, x: 50, y: 50, width: 110, height: 110, color: '#fda4af', opacity: 0.85, z: prev.length + 5 }]);
+    setSelectedId(newId); setActiveTab(2);
   };
 
-  const handleAddCustomShape = ({ customShape, color, label }) => {
+  const handleAddCustomShape = (payload = {}) => {
+    const { customShape, color, label } = payload;
     setGroupIds([]);
-    const newShape = {
-      id: uid(),
-      type: 'shape',
-      shapeId: 'custom',
-      label: label || 'Custom Shape',
-      customShape,
-      x: 50,
-      y: 50,
-      width: 120,
-      height: 120,
-      color: color || '#fda4af',
-      opacity: 0.92,
-      z: layers.length + 5
-    };
-    setLayers((prev) => [...prev, newShape]);
-    setSelectedId(newShape.id);
-    setActiveTab(2);
-    setShapeBuilderOpen(false);
+    const newId = uid();
+    setLayers((prev) => [...prev, { id: newId, type: 'shape', shapeId: 'custom', label: label || 'Custom Shape', customShape, x: 50, y: 50, width: 120, height: 120, color: color || '#fda4af', opacity: 0.92, z: prev.length + 5 }]);
+    setSelectedId(newId); setActiveTab(2); setZoomMode(false); setShapeBuilderOpen(false);
   };
 
   const handleSaveAndAddCustomShape = ({ customShape, color, label }) => {
-    const item = {
-      id: `ucs-${Date.now()}`,
-      label: label || 'Custom Shape',
-      color: color || '#fda4af',
-      customShape
-    };
-    const next = [item, ...userCustomShapes];
-    setUserCustomShapes(next);
-    try {
-      localStorage.setItem(USER_SHAPES_KEY, JSON.stringify(next));
-    } catch {}
+    const item = { id: `ucs-${Date.now()}`, label: label || 'Custom Shape', color: color || '#fda4af', customShape };
+    setUserCustomShapes((prev) => {
+      const next = [item, ...prev];
+      try { localStorage.setItem(USER_SHAPES_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
     handleAddCustomShape({ customShape, color, label });
   };
 
   const handleDeleteCustomShape = (sh) => {
     requestDelete(`Delete "${sh.label}" shape?`, () => {
-      const next = userCustomShapes.filter((x) => x.id !== sh.id);
-      setUserCustomShapes(next);
-      try {
-        localStorage.setItem(USER_SHAPES_KEY, JSON.stringify(next));
-      } catch {}
+      setUserCustomShapes((prev) => {
+        const next = prev.filter((x) => x.id !== sh.id);
+        try { localStorage.setItem(USER_SHAPES_KEY, JSON.stringify(next)); } catch {}
+        return next;
+      });
     });
   };
 
   const handleAddStickerUrl = (src, name = 'Sticker') => {
     setGroupIds([]);
-    const st = {
-      id: uid(),
-      type: 'sticker',
-      label: name,
-      src,
-      x: 50,
-      y: 50,
-      width: 120,
-      opacity: 1,
-      z: layers.length + 10
-    };
-    setLayers((prev) => [...prev, st]);
-    setSelectedId(st.id);
-    setActiveTab(2);
+    const newId = uid();
+    setLayers((prev) => [...prev, { id: newId, type: 'sticker', label: name, src, x: 50, y: 50, width: 120, opacity: 1, z: prev.length + 10 }]);
+    setSelectedId(newId); setActiveTab(2);
   };
 
-  const handleAddMediaLayer = (e, mediaType = 'image') => {
+  const handleAddMediaLayer = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       setGroupIds([]);
       const newId = uid();
-      setLayers((prev) => [
-        ...prev,
-        {
-          id: newId,
-          type: mediaType,
-          label: mediaType === 'sticker' ? 'Sticker' : 'Photo Layer',
-          src: dataUrlToBlobUrl(reader.result),
-          x: 50,
-          y: 50,
-          width: mediaType === 'sticker' ? 120 : 180,
-          opacity: 1,
-          z: prev.length + 10
-        }
-      ]);
-      setSelectedId(newId);
-      setActiveTab(2);
+      setLayers((prev) => [...prev, { id: newId, type: 'image', label: 'Photo Layer', src: dataUrlToBlobUrl(reader.result), x: 50, y: 50, width: 180, opacity: 1, z: prev.length + 10 }]);
+      setSelectedId(newId); setActiveTab(2);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
 
   const handleFinishDrawing = useCallback(({ src, x, y, width }) => {
-    const blobSrc = dataUrlToBlobUrl(src);
     setGroupIds([]);
     const newId = uid();
-    setLayers((prev) => [
-      ...prev,
-      {
-        id: newId,
-        type: 'image',
-        label: 'Drawing',
-        src: blobSrc,
-        x,
-        y,
-        width,
-        opacity: 1,
-        z: prev.length + 10
-      }
-    ]);
-    setSelectedId(newId);
-    setActiveTab(2);
-    setDrawMode(false);
+    setLayers((prev) => [...prev, { id: newId, type: 'image', label: 'Drawing', src: dataUrlToBlobUrl(src), x, y, width, opacity: 1, z: prev.length + 10 }]);
+    setSelectedId(newId); setActiveTab(2); setDrawMode(false);
   }, []);
 
   const handleDeleteSelected = useCallback(() => {
@@ -1219,15 +913,11 @@ export default function App() {
   const handleOpenEdit = useCallback((explicitLayer = null) => {
     const target = explicitLayer || latestStateRef.current.layers.find((l) => l.id === selectedIdRef.current);
     if (!target || target.type !== 'text') return;
-    setSelectedId(target.id);
-    setEditValue(target.text);
-    setEditModal(true);
+    setSelectedId(target.id); setEditValue(target.text); setEditModal(true);
   }, []);
 
   const handleSaveEdit = () => {
-    if (selectedId) {
-      updateLayer(selectedId, { text: editValue });
-    }
+    if (selectedId) updateLayer(selectedId, { text: editValue });
     setEditModal(false);
   };
 
@@ -1235,24 +925,14 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      setBgConfig({
-        ...bgConfig,
-        transparent: false,
-        useImage: true,
-        imageSrc: dataUrlToBlobUrl(reader.result),
-        imageOpacity: 1
-      });
-    };
+    reader.onload = () => setBgConfig({ ...bgConfig, transparent: false, useImage: true, imageSrc: dataUrlToBlobUrl(reader.result), imageOpacity: 1 });
     reader.readAsDataURL(file);
     e.target.value = '';
   };
 
   const handleOpenSaveModal = useCallback(() => {
     setExportName(`Adnans-Diary-${Date.now()}`);
-    setExportFormat('png');
-    setExportScale(1);
-    setExportQuality(0.92);
+    setExportFormat('png'); setExportScale(1); setExportQuality(0.92);
     setExportModal(true);
   }, []);
 
@@ -1260,29 +940,15 @@ export default function App() {
     if (exporting) return;
     setExporting(true);
     try {
+      const { renderCanvasToElement } = await import('./utils/canvasExporter');
       const isJpg = exportFormat === 'jpg';
-      const canvas = await renderCanvasToElement({
-        canvasSize,
-        bgConfig,
-        layers,
-        liveWidth: canvasRef.current?.clientWidth || previewW,
-        exportOpts: { scaleMult: exportScale, fillTransparentForJpg: isJpg },
-        watermark
-      });
-      const mime = isJpg ? 'image/jpeg' : 'image/png';
-      const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, mime, isJpg ? exportQuality : undefined)
-      );
+      const canvas = await renderCanvasToElement({ canvasSize, bgConfig, layers, liveWidth: canvasRef.current?.clientWidth || previewW, exportOpts: { scaleMult: exportScale, fillTransparentForJpg: isJpg }, watermark });
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, isJpg ? 'image/jpeg' : 'image/png', isJpg ? exportQuality : undefined));
       if (!blob) throw new Error('Image render failed');
-
-      const safeName = (exportName || `Adnans-Diary-${Date.now()}`)
-        .trim()
-        .replace(/[\\/:*?"<>|]/g, '-');
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
-      link.download = `${safeName}.${isJpg ? 'jpg' : 'png'}`;
-      link.href = url;
-      link.click();
+      link.download = `${(exportName || `Adnans-Diary-${Date.now()}`).trim().replace(/[\\/:*?"<>|]/g, '-')}.${isJpg ? 'jpg' : 'png'}`;
+      link.href = url; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       setExportModal(false);
       showToast('Image saved to device', 'success');
@@ -1295,41 +961,27 @@ export default function App() {
 
   const handleExportAdp = useCallback(() => {
     setAdpNameDraft(`theme-${Date.now()}`);
-    return new Promise((resolve) => {
-      setAdpNameModal({ resolve });
-    });
+    return new Promise((resolve) => setAdpNameModal({ resolve }));
   }, []);
 
   const confirmExportAdp = async () => {
     if (!adpNameModal) return;
     const { resolve } = adpNameModal;
     const rawName = adpNameDraft.trim();
-    if (!rawName) return;
+    if (!rawName) { showToast('Enter a theme name', 'error'); return; }
     setAdpNameModal(null);
-
     try {
-      const safeName = rawName.replace(/\s+/g, '-').toLowerCase();
-      const thumbCanvas = await renderCanvasToElement({
-        canvasSize,
-        bgConfig,
-        layers,
-        liveWidth: canvasRef.current?.clientWidth || previewW,
-        maxThumbDim: 330
-      });
+      const [{ renderCanvasToElement }, { createAdpBlob }] = await Promise.all([
+        import('./utils/canvasExporter'),
+        import('./utils/adpHandler')
+      ]);
+      const thumbCanvas = await renderCanvasToElement({ canvasSize, bgConfig, layers, liveWidth: canvasRef.current?.clientWidth || previewW, maxThumbDim: 330 });
       const thumbBlob = await new Promise((resolveBlob) => thumbCanvas.toBlob(resolveBlob, 'image/png'));
-      const adpBlob = await createAdpBlob({
-        title: rawName,
-        bgConfig,
-        layers,
-        canvasSize,
-        thumbnailBlob: thumbBlob
-      });
-
+      const adpBlob = await createAdpBlob({ title: rawName, bgConfig, layers, canvasSize, thumbnailBlob: thumbBlob });
       const adpUrl = URL.createObjectURL(adpBlob);
       const adpLink = document.createElement('a');
-      adpLink.download = `${safeName}.adp`;
-      adpLink.href = adpUrl;
-      adpLink.click();
+      adpLink.download = `${rawName.replace(/\s+/g, '-').toLowerCase()}.adp`;
+      adpLink.href = adpUrl; adpLink.click();
       setTimeout(() => URL.revokeObjectURL(adpUrl), 1000);
       showToast('Theme (.adp) saved', 'success');
       resolve(true);
@@ -1347,8 +999,7 @@ export default function App() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.download = `Adnans-Diary-Backup-${Date.now()}.zip`;
-      link.href = url;
-      link.click();
+      link.href = url; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       showToast('Backup archive saved', 'success');
     } catch (err) {
@@ -1395,130 +1046,73 @@ export default function App() {
   }, []);
 
   const handleExportCurrentThemeBlob = async (title) => {
-    const thumbCanvas = await renderCanvasToElement({
-      canvasSize,
-      bgConfig,
-      layers,
-      liveWidth: canvasRef.current?.clientWidth || previewW,
-      maxThumbDim: 330
-    });
+    const [{ renderCanvasToElement }, { createAdpBlob }] = await Promise.all([
+      import('./utils/canvasExporter'),
+      import('./utils/adpHandler')
+    ]);
+    const thumbCanvas = await renderCanvasToElement({ canvasSize, bgConfig, layers, liveWidth: canvasRef.current?.clientWidth || previewW, maxThumbDim: 330 });
     const thumbBlob = await new Promise((resolve) => thumbCanvas.toBlob(resolve, 'image/png'));
-    const adpBlob = await createAdpBlob({
-      title: title || 'Community Theme',
-      bgConfig,
-      layers,
-      canvasSize,
-      thumbnailBlob: thumbBlob
-    });
+    const adpBlob = await createAdpBlob({ title: title || 'Community Theme', bgConfig, layers, canvasSize, thumbnailBlob: thumbBlob });
     return { adpBlob, thumbBlob };
   };
 
   const handleImportCommunityAsset = async ({ category, item, file, blob }) => {
     if (category === 'shape' && item?.customShape) {
-      handleSaveAndAddCustomShape({
-        customShape: item.customShape,
-        color: item.color || '#fda4af',
-        label: item.title || 'Community Shape'
-      });
-      setCommunityOpen(false);
-      showToast('Shape added to My Shapes & Canvas', 'success');
-      return;
+      handleSaveAndAddCustomShape({ customShape: item.customShape, color: item.color || '#fda4af', label: item.title || 'Community Shape' });
+      setCommunityOpen(false); showToast('Shape added to My Shapes & Canvas', 'success'); return;
     }
     if (category === 'font' && file) {
       const savedFont = await saveUserFont(file);
-      if (selectedLayer && selectedLayer.type === 'text' && !selectedLayer.locked) {
-        updateLayer(selectedLayer.id, { font: savedFont.name });
-      }
-      showToast('Font saved to My Fonts', 'success');
-      return;
+      if (selectedLayer && selectedLayer.type === 'text' && !selectedLayer.locked) updateLayer(selectedLayer.id, { font: savedFont.name });
+      showToast('Font saved to My Fonts', 'success'); return;
     }
     if (category === 'sticker' && file) {
       const saved = await saveUserImageAsset('stickers', file);
       handleAddStickerUrl(dataUrlToBlobUrl(saved.src), item.title || saved.name);
-      setCommunityOpen(false);
-      showToast('Sticker saved & added', 'success');
-      return;
+      setCommunityOpen(false); showToast('Sticker saved & added', 'success'); return;
     }
     if (category === 'background' && file) {
       const saved = await saveUserImageAsset('backgrounds', file);
-      setBgConfig({
-        ...bgConfig,
-        id: saved.id,
-        transparent: false,
-        useImage: true,
-        imageSrc: dataUrlToBlobUrl(saved.imageSrc),
-        imageOpacity: 0.85
-      });
-      setCommunityOpen(false);
-      showToast('Background saved & applied', 'success');
-      return;
+      setBgConfig({ ...bgConfig, id: saved.id, transparent: false, useImage: true, imageSrc: dataUrlToBlobUrl(saved.imageSrc), imageOpacity: 0.85 });
+      setCommunityOpen(false); showToast('Background saved & applied', 'success'); return;
     }
     if (category === 'theme' && blob) {
       const buffer = await blob.arrayBuffer();
       setCommunityOpen(false);
-      if (autoSaveEnabled && hasAutoSavedWork) {
-        setConfirmThemeSwitch({ type: 'adpBuffer', buffer, name: item.title || 'Theme' });
-      } else {
-        await executeImportAdp(buffer);
-      }
+      if (autoSaveEnabled && hasAutoSavedWork) setConfirmThemeSwitch({ type: 'adpBuffer', buffer, name: item.title || 'Theme' });
+      else await executeImportAdp(buffer);
       showToast('Theme ready', 'success');
     }
   };
 
   const handleUseCommunityQuote = (quoteText) => {
     setGroupIds([]);
-    if (
-      selectedLayer &&
-      selectedLayer.type === 'text' &&
-      !selectedLayer.locked &&
-      (selectedLayer.text === 'Start a new design...' || selectedLayer.text === 'New text layer...')
-    ) {
+    if (selectedLayer && selectedLayer.type === 'text' && !selectedLayer.locked && (selectedLayer.text === 'Start a new design...' || selectedLayer.text === 'New text layer...')) {
       updateLayer(selectedLayer.id, { text: quoteText });
     } else {
-      const newLayer = {
-        id: uid(),
-        type: 'text',
-        text: quoteText,
-        font: getDefaultFont(),
-        fontSize: 22,
-        color: '#f8fafc',
-        x: 50,
-        y: 50,
-        width: null,
-        shadow: true,
-        z: layers.length + 10
-      };
-      setLayers((prev) => [...prev, newLayer]);
-      setSelectedId(newLayer.id);
+      const newId = uid();
+      setLayers((prev) => [...prev, { id: newId, type: 'text', text: quoteText, font: getDefaultFont(), fontSize: 22, color: '#f8fafc', x: 50, y: 50, width: null, shadow: true, z: prev.length + 10 }]);
+      setSelectedId(newId);
     }
-    setActiveTab(1);
-    setQuotesOpen(false);
+    setActiveTab(1); setQuotesOpen(false);
     showToast('Quote added to canvas', 'success');
   };
 
   const handleSaveWatermark = async (nextConfig) => {
-    const saved = await saveWatermarkConfig(nextConfig);
-    setWatermark(saved);
+    setWatermark(await saveWatermarkConfig(nextConfig));
     setWatermarkModalOpen(false);
   };
 
-  const handleCaptureCanvasDesign = () =>
-    captureTransparentDesign({
-      canvasSize,
-      layers,
-      liveWidth: canvasRef.current?.clientWidth || previewW
-    });
+  const handleCaptureCanvasDesign = async () => {
+    const { captureTransparentDesign } = await import('./utils/canvasExporter');
+    return captureTransparentDesign({ canvasSize, layers, liveWidth: canvasRef.current?.clientWidth || previewW });
+  };
 
   const handleOpenShapesTab = useCallback(() => setActiveTab(2), []);
-  const handleStartDrawingMode = useCallback(() => {
-    setZoomMode(false);
-    setGroupIds([]);
-    setDrawMode(true);
-  }, []);
+  const handleStartDrawingMode = useCallback(() => { setZoomMode(false); setGroupIds([]); setDrawMode(true); }, []);
   const handleCancelDrawingMode = useCallback(() => setDrawMode(false), []);
   const handleClickGallery = useCallback(() => galleryInputRef.current?.click(), []);
   const handleOpenQuotesModal = useCallback(() => setQuotesOpen(true), []);
-  const handleOpenCoachModal = useCallback(() => setCoachOpen(true), []);
   const handleOpenDraftsModal = useCallback(() => setDraftsModalOpen(true), []);
   const handleOpenFullscreen = useCallback(() => setFullscreenView(true), []);
   const handleClickOpenAdp = useCallback(() => adpInputRef.current?.click(), []);
@@ -1532,193 +1126,160 @@ export default function App() {
 
   return (
     <div className="app-container">
-      <input ref={galleryInputRef} type="file" accept="image/*" hidden onChange={(e) => handleAddMediaLayer(e, 'image')} />
-      <input ref={stickerInputRef} type="file" accept="image/*" hidden onChange={(e) => handleAddMediaLayer(e, 'sticker')} />
+      <input ref={galleryInputRef} type="file" accept="image/*" hidden onChange={handleAddMediaLayer} />
       <input ref={adpInputRef} type="file" accept=".adp,.zip" hidden onChange={handleImportAdp} />
       <input ref={backupInputRef} type="file" accept=".zip" hidden onChange={handleRestoreFileChange} />
 
-      <TopBar
-        onAddText={handleAddText}
-        onAddSticker={handleOpenShapesTab}
-        onOpenShapes={handleOpenShapesTab}
-        onStartDrawing={handleStartDrawingMode}
-        onAddGalleryPhoto={handleClickGallery}
-        onOpenQuotes={handleOpenQuotesModal}
-        onOpenCoach={handleOpenCoachModal}
-        coachIssueCount={coachIssueCount}
-        onExportAdp={handleExportAdp}
-        onSaveImage={handleOpenSaveModal}
-        onSaveDraft={handleOpenSaveDraft}
-        onOpenDrafts={handleOpenDraftsModal}
-        onFullscreenPreview={handleOpenFullscreen}
-        onOpenAdp={handleClickOpenAdp}
-        onBackupData={handleBackupData}
-        onRestoreData={handleClickRestore}
-        backupBusy={backupBusy}
-        autoSaveEnabled={autoSaveEnabled}
-        onToggleAutoSave={handleToggleAutoSave}
-        watermarkEnabled={watermark.enabled}
-        canInstallApp={canInstall}
-        onInstallApp={handleInstallAction}
-        onOpenWatermark={handleOpenWatermarkModal}
-        onEditSelected={handleEditFromTop}
-        onDeleteSelected={handleDeleteSelected}
-        onUndo={handleUndo}
-        canUndo={history.length > 0 || hasPendingHistory}
-        onRedo={handleRedo}
-        canRedo={future.length > 0}
-        zoomMode={zoomMode}
-        onToggleZoomMode={handleToggleZoom}
-        isZoomed={isZoomed}
-        gridOn={gridOn}
-        setGridOn={setGridOn}
-        magnetOn={magnetOn}
-        setMagnetOn={setMagnetOn}
-        layersCount={layers.length}
-        onToggleLayers={handleToggleLayersDrawer}
-        hasSelection={!!selectedLayer}
-        canEdit={selectedLayer?.type === 'text'}
-      />
-
-      <CanvasArea
-        canvasRef={canvasRef}
-        canvasSize={canvasSize}
-        bgConfig={bgConfig}
-        layers={layers}
-        selectedId={selectedId}
-        setSelectedId={handleSelectLayer}
-        updateLayer={updateLayer}
-        onBatchUpdateLayers={handleBatchUpdateLayers}
-        groupIds={groupIds}
-        onExitGroupMove={handleExitGroupMove}
-        onDoubleClickText={handleOpenEdit}
-        gridOn={gridOn}
-        magnetOn={magnetOn}
-        drawMode={drawMode}
-        onFinishDrawing={handleFinishDrawing}
-        onCancelDrawing={handleCancelDrawingMode}
-        watermark={watermark}
-        zoomMode={zoomMode}
-        onExitZoomMode={handleExitZoom}
-        zoom={zoom}
-        setZoom={setZoom}
-        pan={pan}
-        setPan={setPan}
-      />
-
-      <MiddleStrip
-        activeTab={activeTab}
-        themes={defaultThemes}
-        drafts={drafts}
-        onOpenDrafts={handleOpenDraftsModal}
-        onApplyTheme={handleApplyTheme}
-        selectedLayer={selectedLayer}
-        updateLayer={updateLayer}
-        onAddShape={handleAddShape}
-        onAddCustomShape={handleAddCustomShape}
-        onOpenShapeBuilder={() => setShapeBuilderOpen(true)}
-        userCustomShapes={userCustomShapes}
-        onDeleteCustomShape={handleDeleteCustomShape}
-        onAddText={handleAddText}
-        onCopyLayer={handleCopyLayer}
-        onMoveLayer={handleMoveLayer}
-        onDeleteSelected={handleDeleteSelected}
-        onOpenLayerCrop={handleOpenLayerCrop}
-        onOpenLayerEraser={handleOpenLayerEraser}
-        copiedStyle={copiedStyle}
-        onCopyStyle={handleCopyStyle}
-        onPasteStyle={handlePasteStyle}
-        onAddStickerUrl={handleAddStickerUrl}
-        onUploadStickerClick={() => stickerInputRef.current?.click()}
-        bgConfig={bgConfig}
-        setBgConfig={setBgConfig}
-        canvasSize={canvasSize}
-        setCanvasSize={setCanvasSize}
-        onOpenCropModal={() => setCropModalOpen(true)}
-        onRequestDelete={requestDelete}
-        onUploadBg={handleUploadBg}
-      />
-
-      <BottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
-
-      <Suspense fallback={<ModalLoadingFallback />}>
-        {draftsModalOpen && (
-          <DraftsModal
-            open={draftsModalOpen}
-            drafts={drafts}
-            onClose={() => setDraftsModalOpen(false)}
-            onSaveCurrent={handleOpenSaveDraft}
-            onOpenDraft={handleRequestOpenDraft}
-            onDeleteDraft={handleDeleteDraft}
-          />
-        )}
-
-        {shapeBuilderOpen && (
-          <ShapeBuilderModal
-            userCustomShapes={userCustomShapes}
-            onClose={() => setShapeBuilderOpen(false)}
+      {shapeBuilderOpen ? (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <InlineShapeStudio
+            canvasRef={canvasRef}
+            canvasSize={canvasSize}
+            bgConfig={bgConfig}
+            layers={layers}
+            watermark={watermark}
+            gridOn={gridOn}
+            setGridOn={setGridOn}
+            magnetOn={magnetOn}
+            setMagnetOn={setMagnetOn}
+            zoomMode={zoomMode}
+            setZoomMode={setZoomMode}
+            zoom={zoom}
+            setZoom={setZoom}
+            pan={pan}
+            setPan={setPan}
+            onClose={() => { setZoomMode(false); setShapeBuilderOpen(false); }}
             onAddToCanvas={handleAddCustomShape}
             onSaveAndAdd={handleSaveAndAddCustomShape}
           />
-        )}
-
-        {watermarkModalOpen && (
-          <WatermarkModal
-            config={watermark}
-            onClose={() => setWatermarkModalOpen(false)}
-            onSave={handleSaveWatermark}
-            onCaptureCanvasDesign={handleCaptureCanvasDesign}
+        </Suspense>
+      ) : (
+        <>
+          <TopBar
+            onAddText={handleAddText}
+            onAddSticker={handleOpenShapesTab}
+            onOpenShapes={handleOpenShapesTab}
+            onStartDrawing={handleStartDrawingMode}
+            onAddGalleryPhoto={handleClickGallery}
+            onOpenQuotes={handleOpenQuotesModal}
+            onExportAdp={handleExportAdp}
+            onSaveImage={handleOpenSaveModal}
+            onSaveDraft={handleOpenSaveDraft}
+            onOpenDrafts={handleOpenDraftsModal}
+            onFullscreenPreview={handleOpenFullscreen}
+            onOpenAdp={handleClickOpenAdp}
+            onBackupData={handleBackupData}
+            onRestoreData={handleClickRestore}
+            backupBusy={backupBusy}
+            autoSaveEnabled={autoSaveEnabled}
+            onToggleAutoSave={handleToggleAutoSave}
+            watermarkEnabled={watermark.enabled}
+            canInstallApp={canInstall}
+            onInstallApp={handleInstallAction}
+            onOpenWatermark={handleOpenWatermarkModal}
+            onEditSelected={handleEditFromTop}
+            onDeleteSelected={handleDeleteSelected}
+            onUndo={handleUndo}
+            canUndo={history.length > 0 || hasPendingHistory}
+            onRedo={handleRedo}
+            canRedo={future.length > 0}
+            zoomMode={zoomMode}
+            onToggleZoomMode={handleToggleZoom}
+            isZoomed={isZoomed}
+            gridOn={gridOn}
+            setGridOn={setGridOn}
+            magnetOn={magnetOn}
+            setMagnetOn={setMagnetOn}
+            layersCount={layers.length}
+            onToggleLayers={handleToggleLayersDrawer}
+            hasSelection={!!selectedLayer}
+            canEdit={selectedLayer?.type === 'text'}
           />
-        )}
 
-        {coachOpen && (
-          <DesignCoachModal
-            open={coachOpen}
-            onClose={() => setCoachOpen(false)}
+          <CanvasArea
+            canvasRef={canvasRef}
+            canvasSize={canvasSize}
             bgConfig={bgConfig}
             layers={layers}
-            canvasSize={canvasSize}
             selectedId={selectedId}
-            onUpdateLayers={setLayers}
-            onUpdateBg={setBgConfig}
+            setSelectedId={handleSelectLayer}
+            updateLayer={updateLayer}
+            onBatchUpdateLayers={handleBatchUpdateLayers}
+            groupIds={groupIds}
+            onExitGroupMove={handleExitGroupMove}
+            onDoubleClickText={handleOpenEdit}
+            gridOn={gridOn}
+            magnetOn={magnetOn}
+            drawMode={drawMode}
+            onFinishDrawing={handleFinishDrawing}
+            onCancelDrawing={handleCancelDrawingMode}
+            watermark={watermark}
+            zoomMode={zoomMode}
+            onExitZoomMode={handleExitZoom}
+            zoom={zoom}
+            setZoom={setZoom}
+            pan={pan}
+            setPan={setPan}
           />
-        )}
 
+          <MiddleStrip
+            activeTab={activeTab}
+            themes={defaultThemes}
+            drafts={drafts}
+            onOpenDrafts={handleOpenDraftsModal}
+            onApplyTheme={handleApplyTheme}
+            selectedLayer={selectedLayer}
+            updateLayer={updateLayer}
+            onAddShape={handleAddShape}
+            onAddCustomShape={handleAddCustomShape}
+            onOpenShapeBuilder={() => { setZoomMode(false); setGroupIds([]); setShapeBuilderOpen(true); }}
+            userCustomShapes={userCustomShapes}
+            onDeleteCustomShape={handleDeleteCustomShape}
+            onAddText={handleAddText}
+            onCopyLayer={handleCopyLayer}
+            onMoveLayer={handleMoveLayer}
+            onDeleteSelected={handleDeleteSelected}
+            onOpenLayerCrop={handleOpenLayerCrop}
+            onOpenLayerEraser={handleOpenLayerEraser}
+            copiedStyle={copiedStyle}
+            onCopyStyle={handleCopyStyle}
+            onPasteStyle={handlePasteStyle}
+            onAddStickerUrl={handleAddStickerUrl}
+            bgConfig={bgConfig}
+            setBgConfig={setBgConfig}
+            canvasSize={canvasSize}
+            setCanvasSize={setCanvasSize}
+            onOpenCropModal={() => setCropModalOpen(true)}
+            onRequestDelete={requestDelete}
+            onUploadBg={handleUploadBg}
+          />
+
+          <BottomNav activeTab={activeTab} setActiveTab={handleTabChange} />
+        </>
+      )}
+
+      <Suspense fallback={<ModalLoadingFallback />}>
+        {draftsModalOpen && (
+          <DraftsModal open={draftsModalOpen} drafts={drafts} onClose={() => setDraftsModalOpen(false)} onSaveCurrent={handleOpenSaveDraft} onOpenDraft={handleRequestOpenDraft} onDeleteDraft={handleDeleteDraft} />
+        )}
+        {watermarkModalOpen && (
+          <WatermarkModal config={watermark} onClose={() => setWatermarkModalOpen(false)} onSave={handleSaveWatermark} onCaptureCanvasDesign={handleCaptureCanvasDesign} />
+        )}
         {layerEraserTarget && (
           <ImageEraserModal
             imageSrc={layerEraserTarget.src}
             rawSrc={layerEraserTarget.rawSrc}
             onCancel={() => setLayerEraserTarget(null)}
             onApply={(erasedUrl) => {
-              updateLayer(layerEraserTarget.id, {
-                src: dataUrlToBlobUrl(erasedUrl),
-                rawSrc: dataUrlToBlobUrl(layerEraserTarget.rawSrc),
-                eraseColorEnabled: false
-              });
+              const erasedBlob = dataUrlToBlobUrl(erasedUrl);
+              updateLayer(layerEraserTarget.id, { src: erasedBlob, rawSrc: erasedBlob, eraseColorEnabled: false });
               setLayerEraserTarget(null);
             }}
           />
         )}
-
         {exportModal && (
-          <ExportModal
-            open={exportModal}
-            onClose={() => setExportModal(false)}
-            canvasSize={canvasSize}
-            exportName={exportName}
-            setExportName={setExportName}
-            exportFormat={exportFormat}
-            setExportFormat={setExportFormat}
-            exportScale={exportScale}
-            setExportScale={setExportScale}
-            exportQuality={exportQuality}
-            setExportQuality={setExportQuality}
-            exporting={exporting}
-            bgTransparent={!!bgConfig.transparent}
-            onConfirm={handleConfirmSaveImage}
-          />
+          <ExportModal open={exportModal} onClose={() => setExportModal(false)} canvasSize={canvasSize} exportName={exportName} setExportName={setExportName} exportFormat={exportFormat} setExportFormat={setExportFormat} exportScale={exportScale} setExportScale={setExportScale} exportQuality={exportQuality} setExportQuality={setExportQuality} exporting={exporting} bgTransparent={!!bgConfig.transparent} onConfirm={handleConfirmSaveImage} />
         )}
-
         {cropModalOpen && bgConfig.imageSrc && (
           <BgCropModal
             imageSrc={bgConfig.imageSrc}
@@ -1731,7 +1292,6 @@ export default function App() {
             }}
           />
         )}
-
         {layerCropSrc && (
           <BgCropModal
             imageSrc={layerCropSrc.src}
@@ -1739,17 +1299,10 @@ export default function App() {
             onApply={(croppedSrc) => {
               const target = layers.find((l) => l.id === layerCropSrc.id);
               if (target) {
-                const patch = {
-                  src: dataUrlToBlobUrl(croppedSrc),
-                  rawSrc: dataUrlToBlobUrl(croppedSrc),
-                  height: null,
-                  eraseColorEnabled: false
-                };
+                const croppedBlob = dataUrlToBlobUrl(croppedSrc);
+                const patch = { src: croppedBlob, rawSrc: croppedBlob, height: null, eraseColorEnabled: false };
                 if (layerCropSrc.wasShape) {
-                  patch.type = 'image';
-                  patch.label = 'Cropped Shape';
-                  patch.strokeEnabled = false;
-                  patch.customShape = null;
+                  patch.type = 'image'; patch.label = 'Cropped Shape'; patch.strokeEnabled = false; patch.customShape = null;
                 }
                 updateLayer(target.id, patch);
               }
@@ -1757,19 +1310,9 @@ export default function App() {
             }}
           />
         )}
-
         {fullscreenView && (
-          <FullscreenModal
-            open={fullscreenView}
-            onClose={() => setFullscreenView(false)}
-            boxW={canvasRef.current?.clientWidth || previewW}
-            boxH={canvasRef.current?.clientHeight || previewH}
-            bgConfig={bgConfig}
-            layers={layers}
-            watermark={watermark}
-          />
+          <FullscreenModal open={fullscreenView} onClose={() => setFullscreenView(false)} boxW={canvasRef.current?.clientWidth || previewW} boxH={canvasRef.current?.clientHeight || previewH} bgConfig={bgConfig} layers={layers} watermark={watermark} />
         )}
-
         {layersModal && (
           <LayerDrawer
             open={layersModal}
@@ -1780,42 +1323,20 @@ export default function App() {
             onUpdateLayer={updateLayer}
             onEditText={handleOpenEdit}
             onDuplicateLayer={handleCopyLayer}
-            onDeleteLayer={(l, title) =>
-              requestDelete(`Delete "${title.slice(0, 25)}"?`, () => {
-                setLayers((prev) => prev.filter((item) => item.id !== l.id));
-                if (selectedId === l.id) setSelectedId(null);
-              })
-            }
+            onDeleteLayer={(l, title) => requestDelete(`Delete "${title.slice(0, 25)}"?`, () => { setLayers((prev) => prev.filter((item) => item.id !== l.id)); if (selectedId === l.id) setSelectedId(null); })}
             onReorderLayers={setLayers}
             onMergeLayers={handleMergeLayers}
-            onStartGroupMove={(ids) => {
-              setSelectedId(null);
-              setGroupIds(ids);
-            }}
+            onStartGroupMove={(ids) => { setSelectedId(null); setGroupIds(ids); }}
             onMultiDelete={handleMultiDelete}
             onMultiLock={handleMultiLock}
             onMultiToggleVisible={handleMultiToggleVisible}
           />
         )}
-
         {communityOpen && (
-          <CommunityModal
-            open={communityOpen}
-            onClose={() => setCommunityOpen(false)}
-            user={onlineUser}
-            userCustomShapes={userCustomShapes}
-            onExportCurrentThemeBlob={handleExportCurrentThemeBlob}
-            onImportCommunityAsset={handleImportCommunityAsset}
-          />
+          <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} user={onlineUser} userCustomShapes={userCustomShapes} onExportCurrentThemeBlob={handleExportCurrentThemeBlob} onImportCommunityAsset={handleImportCommunityAsset} />
         )}
-
         {quotesOpen && (
-          <QuotesModal
-            open={quotesOpen}
-            onClose={() => setQuotesOpen(false)}
-            user={onlineUser}
-            onUseQuote={handleUseCommunityQuote}
-          />
+          <QuotesModal open={quotesOpen} onClose={() => setQuotesOpen(false)} user={onlineUser} onUseQuote={handleUseCommunityQuote} />
         )}
       </Suspense>
 
@@ -1823,40 +1344,11 @@ export default function App() {
         <div className="modal-backdrop" style={{ zIndex: 225 }} onClick={() => { if (!savingDraft) { pendingAfterDraftRef.current = null; setDraftNameModal(false); } }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h4 style={{ marginBottom: 6 }}>Save Draft</h4>
-            <input
-              type="text"
-              autoFocus
-              className="modal-textarea"
-              style={{ marginTop: 6, marginBottom: 12, padding: '8px 10px', fontSize: 13 }}
-              value={draftNameValue}
-              onChange={(e) => setDraftNameValue(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleConfirmSaveDraft(false);
-              }}
-              placeholder="Draft name..."
-            />
+            <input type="text" autoFocus className="modal-textarea" style={{ marginTop: 6, marginBottom: 12, padding: '8px 10px', fontSize: 13 }} value={draftNameValue} onChange={(e) => setDraftNameValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleConfirmSaveDraft(false); }} placeholder="Draft name..." />
             <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
-              <button className="btn-secondary" disabled={savingDraft} onClick={() => { pendingAfterDraftRef.current = null; setDraftNameModal(false); }}>
-                Cancel
-              </button>
-              {activeDraftId && (
-                <button
-                  className="btn-secondary"
-                  style={{ borderColor: '#38bdf8', color: '#38bdf8' }}
-                  disabled={savingDraft}
-                  onClick={() => handleConfirmSaveDraft(true)}
-                >
-                  Save New
-                </button>
-              )}
-              <button
-                className="btn-primary"
-                style={{ background: '#0284c7' }}
-                disabled={savingDraft}
-                onClick={() => handleConfirmSaveDraft(false)}
-              >
-                {savingDraft ? 'Saving...' : activeDraftId ? 'Update Draft' : 'Save Draft'}
-              </button>
+              <button className="btn-secondary" disabled={savingDraft} onClick={() => { pendingAfterDraftRef.current = null; setDraftNameModal(false); }}>Cancel</button>
+              {activeDraftId && <button className="btn-secondary" style={{ borderColor: '#38bdf8', color: '#38bdf8' }} disabled={savingDraft} onClick={() => handleConfirmSaveDraft(true)}>Save New</button>}
+              <button className="btn-primary" style={{ background: '#0284c7' }} disabled={savingDraft} onClick={() => handleConfirmSaveDraft(false)}>{savingDraft ? 'Saving...' : activeDraftId ? 'Update Draft' : 'Save Draft'}</button>
             </div>
           </div>
         </div>
@@ -1866,112 +1358,37 @@ export default function App() {
         <div className="modal-backdrop" style={{ zIndex: 230 }} onClick={() => setConfirmDraftSwitch(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h4 style={{ marginBottom: 6, color: '#fbbf24' }}>Replace Current Design?</h4>
-            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
-              Opening "{confirmDraftSwitch.title}" will replace your current running theme and canvas design.
-            </p>
+            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>Opening "{confirmDraftSwitch.title}" will replace your current running theme and canvas design.</p>
             <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
               <button className="btn-secondary" onClick={() => setConfirmDraftSwitch(null)}>Cancel</button>
-              <button
-                className="btn-secondary"
-                style={{ borderColor: '#38bdf8', color: '#38bdf8' }}
-                onClick={() => runConfirmedDraftSwitch(true)}
-              >
-                Save as Draft
-              </button>
-              <button
-                className="btn-primary"
-                style={{ background: '#0284c7' }}
-                onClick={() => runConfirmedDraftSwitch(false)}
-              >
-                Open Draft
-              </button>
+              <button className="btn-secondary" style={{ borderColor: '#38bdf8', color: '#38bdf8' }} onClick={() => runConfirmedDraftSwitch(true)}>Save as Draft</button>
+              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={() => runConfirmedDraftSwitch(false)}>Open Draft</button>
             </div>
           </div>
         </div>
       )}
 
       {adpNameModal && (
-        <div
-          className="modal-backdrop"
-          style={{ zIndex: 235 }}
-          onClick={() => {
-            adpNameModal.resolve(false);
-            setAdpNameModal(null);
-          }}
-        >
+        <div className="modal-backdrop" style={{ zIndex: 235 }} onClick={() => { adpNameModal.resolve(false); setAdpNameModal(null); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h4 style={{ marginBottom: 6 }}>Save Theme (.adp)</h4>
-            <input
-              type="text"
-              autoFocus
-              className="modal-textarea"
-              style={{ marginTop: 6, marginBottom: 12, padding: '8px 10px', fontSize: 13 }}
-              value={adpNameDraft}
-              onChange={(e) => setAdpNameDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') confirmExportAdp();
-              }}
-              placeholder="Theme name..."
-            />
+            <input type="text" autoFocus className="modal-textarea" style={{ marginTop: 6, marginBottom: 12, padding: '8px 10px', fontSize: 13 }} value={adpNameDraft} onChange={(e) => setAdpNameDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') confirmExportAdp(); }} placeholder="Theme name..." />
             <div className="modal-actions">
-              <button
-                className="btn-secondary"
-                onClick={() => {
-                  adpNameModal.resolve(false);
-                  setAdpNameModal(null);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-primary"
-                style={{ background: '#0284c7' }}
-                onClick={confirmExportAdp}
-              >
-                Save .adp
-              </button>
+              <button className="btn-secondary" onClick={() => { adpNameModal.resolve(false); setAdpNameModal(null); }}>Cancel</button>
+              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={confirmExportAdp}>Save .adp</button>
             </div>
           </div>
         </div>
       )}
 
       {confirmDialog && (
-        <div
-          className="modal-backdrop"
-          style={{ zIndex: 235 }}
-          onClick={() => {
-            confirmDialog.onCancel?.();
-            setConfirmDialog(null);
-          }}
-        >
+        <div className="modal-backdrop" style={{ zIndex: 235 }} onClick={() => { confirmDialog.onCancel?.(); setConfirmDialog(null); }}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h4 style={{ marginBottom: 6, color: confirmDialog.confirmColor === '#e11d48' ? '#fda4af' : '#38bdf8' }}>
-              {confirmDialog.title || 'Confirm'}
-            </h4>
-            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
-              {confirmDialog.message}
-            </p>
+            <h4 style={{ marginBottom: 6, color: confirmDialog.confirmColor === '#e11d48' ? '#fda4af' : '#38bdf8' }}>{confirmDialog.title || 'Confirm'}</h4>
+            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>{confirmDialog.message}</p>
             <div className="modal-actions">
-              <button
-                className="btn-secondary"
-                onClick={() => {
-                  confirmDialog.onCancel?.();
-                  setConfirmDialog(null);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-primary"
-                style={{ background: confirmDialog.confirmColor || '#0284c7' }}
-                onClick={async () => {
-                  const fn = confirmDialog.onConfirm;
-                  setConfirmDialog(null);
-                  await fn?.();
-                }}
-              >
-                {confirmDialog.confirmLabel || 'OK'}
-              </button>
+              <button className="btn-secondary" onClick={() => { confirmDialog.onCancel?.(); setConfirmDialog(null); }}>Cancel</button>
+              <button className="btn-primary" style={{ background: confirmDialog.confirmColor || '#0284c7' }} onClick={async () => { const fn = confirmDialog.onConfirm; setConfirmDialog(null); await fn?.(); }}>{confirmDialog.confirmLabel || 'OK'}</button>
             </div>
           </div>
         </div>
@@ -1981,9 +1398,7 @@ export default function App() {
         <div className="modal-backdrop">
           <div className="modal-card">
             <h4 style={{ marginBottom: 6 }}>Auto-Saved Project Found</h4>
-            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
-              Resume your previous unsaved design?
-            </p>
+            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>Resume your previous unsaved design?</p>
             <div className="modal-actions">
               <button className="btn-secondary" onClick={handleDeclineRecovery}>Start Fresh</button>
               <button className="btn-primary" style={{ background: '#0284c7' }} onClick={handleAcceptRecovery}>Resume</button>
@@ -1996,17 +1411,11 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setConfirmThemeSwitch(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <h4 style={{ marginBottom: 6 }}>Replace Current Project?</h4>
-            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>
-              Loading a new theme will replace the current canvas.
-            </p>
+            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5, marginBottom: 14 }}>Loading a new theme will replace the current canvas.</p>
             <div className="modal-actions" style={{ flexWrap: 'wrap' }}>
               <button className="btn-secondary" onClick={() => setConfirmThemeSwitch(null)}>Cancel</button>
-              <button className="btn-secondary" style={{ borderColor: '#38bdf8', color: '#38bdf8' }} onClick={() => runConfirmedSwitch(true)}>
-                Save as Draft
-              </button>
-              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={() => runConfirmedSwitch(false)}>
-                Load Theme
-              </button>
+              <button className="btn-secondary" style={{ borderColor: '#38bdf8', color: '#38bdf8' }} onClick={() => runConfirmedSwitch(true)}>Save as Draft</button>
+              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={() => runConfirmedSwitch(false)}>Load Theme</button>
             </div>
           </div>
         </div>
@@ -2028,95 +1437,35 @@ export default function App() {
       {bootSplash !== 'gone' && (
         <div className={`boot-splash ${bootSplash === 'hiding' ? 'hiding' : ''}`}>
           <div className="boot-logo">Aᴅɴꫝɴ's Dɪᴀʀʏ</div>
-          <div className="boot-bar-track">
-            <div className="boot-bar-fill" />
-          </div>
+          <div className="boot-bar-track"><div className="boot-bar-fill" /></div>
           <div style={{ fontSize: 11, color: '#94a3b8' }}>Preparing studio...</div>
         </div>
       )}
 
-      {(offlineSync.active || readyNotice) && (
-        <div className="offline-sync-pill">
-          {offlineSync.active ? (
-            <>
-              <span>Syncing Offline {offlineSync.percent}%</span>
-              <div className="offline-mini-bar">
-                <div className="offline-mini-fill" style={{ width: `${offlineSync.percent}%` }} />
-              </div>
-            </>
-          ) : (
-            <span style={{ color: '#4ade80' }}>Offline Ready</span>
-          )}
-        </div>
-      )}
-
       {bootSplash === 'gone' && installPopupOpen && !recoveryData && (
-        <div
-          className="modal-backdrop"
-          style={{ zIndex: 260 }}
-          onClick={() => {
-            markInstallPopupDismissed();
-            setInstallPopupOpen(false);
-          }}
-        >
+        <div className="modal-backdrop" style={{ zIndex: 260 }} onClick={() => { markInstallPopupDismissed(); setInstallPopupOpen(false); }}>
           <div className="install-card" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-              <div className="install-badge">
-                <span style={{ fontSize: 18, fontWeight: 900 }}>A</span>
-              </div>
+              <div className="install-badge"><span style={{ fontSize: 18, fontWeight: 900 }}>A</span></div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 15, fontWeight: 800, color: '#f8fafc' }}>
-                  Install Adnan's Diary
-                </div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                  Fast offline editor & full-screen app experience
-                </div>
+                <div style={{ fontSize: 15, fontWeight: 800, color: '#f8fafc' }}>Install Adnan's Diary</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>Fast offline editor & full-screen app experience</div>
               </div>
             </div>
-
             {isIosBrowser() && !canInstall && (
-              <div
-                style={{
-                  fontSize: 11,
-                  color: '#bae6fd',
-                  background: 'rgba(56, 189, 248, 0.12)',
-                  border: '1px solid rgba(56, 189, 248, 0.3)',
-                  borderRadius: 10,
-                  padding: '8px 10px',
-                  marginBottom: 12
-                }}
-              >
+              <div style={{ fontSize: 11, color: '#bae6fd', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.3)', borderRadius: 10, padding: '8px 10px', marginBottom: 12 }}>
                 Tap Share button in Safari, then select Add to Home Screen.
               </div>
             )}
-
             <div className="modal-actions">
-              <button
-                className="btn-secondary"
-                onClick={() => {
-                  markInstallPopupDismissed();
-                  setInstallPopupOpen(false);
-                }}
-              >
-                Not Now
-              </button>
-              <button
-                className="btn-primary"
-                style={{ background: '#0284c7' }}
-                onClick={handleInstallAction}
-              >
-                {canInstall ? 'Install App' : 'Got It'}
-              </button>
+              <button className="btn-secondary" onClick={() => { markInstallPopupDismissed(); setInstallPopupOpen(false); }}>Not Now</button>
+              <button className="btn-primary" style={{ background: '#0284c7' }} onClick={handleInstallAction}>{canInstall ? 'Install App' : 'Got It'}</button>
             </div>
           </div>
         </div>
       )}
 
-      {toast && (
-        <div className={`app-toast is-${toast.tone || 'info'}`}>
-          {toast.message}
-        </div>
-      )}
+      {toast && <div className={`app-toast is-${toast.tone || 'info'}`}>{toast.message}</div>}
     </div>
   );
 }

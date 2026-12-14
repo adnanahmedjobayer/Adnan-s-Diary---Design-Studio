@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import {
   DEFAULT_SOLIDS,
@@ -12,9 +12,10 @@ import {
   gradientToCss,
   subscribePalette
 } from './colorPalette';
-import ColorPickerModal from './ColorPickerModal';
-import GradientEditorModal from './GradientEditorModal';
 import './ColorStudio.css';
+
+const ColorPickerModal = lazy(() => import('./ColorPickerModal'));
+const GradientEditorModal = lazy(() => import('./GradientEditorModal'));
 
 export default function ColorPickerStrip({
   allowGradient = false,
@@ -291,25 +292,29 @@ export default function ColorPickerStrip({
       )}
 
       {pickerOpen && (
-        <ColorPickerModal
-          initialColor={solidValue || '#ffc107'}
-          allowAlpha={true}
-          showSaveBtn={false}
-          onCancel={() => setPickerOpen(false)}
-          onApply={(nextColor) => {
-            saveUserSolid(nextColor);
-            onSelectSolid?.(nextColor);
-            setPickerOpen(false);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ColorPickerModal
+            initialColor={solidValue || '#ffc107'}
+            allowAlpha={true}
+            showSaveBtn={false}
+            onCancel={() => setPickerOpen(false)}
+            onApply={(nextColor) => {
+              saveUserSolid(nextColor);
+              onSelectSolid?.(nextColor);
+              setPickerOpen(false);
+            }}
+          />
+        </Suspense>
       )}
 
       {gradModalOpen && (
-        <GradientEditorModal
-          initialGradient={gradientCss}
-          onCancel={() => setGradModalOpen(false)}
-          onApply={handleApplyGradientModal}
-        />
+        <Suspense fallback={null}>
+          <GradientEditorModal
+            initialGradient={gradientCss}
+            onCancel={() => setGradModalOpen(false)}
+            onApply={handleApplyGradientModal}
+          />
+        </Suspense>
       )}
     </div>
   );

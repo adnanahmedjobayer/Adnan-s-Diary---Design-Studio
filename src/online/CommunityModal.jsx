@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, Download, FileArchive, Heart, Image as ImageIcon,
+  ArrowLeft, Check, Download, Edit3, FileArchive, Heart, Image as ImageIcon,
   LogIn, LogOut, Plus, RefreshCw, Share2, Trash2, Type, User
 } from 'lucide-react';
 import { isDriveReady, isFirebaseReady } from './firebaseConfig';
@@ -10,14 +10,16 @@ import {
   fetchCommunityAssets,
   getCachedCommunityAssets,
   incrementAssetDownload,
+  isOwnerUser,
   signInWithGoogle,
   signOutGoogle,
-  toggleAssetLike
+  toggleAssetLike,
+  updateCommunityAsset
 } from './firebaseClient';
 import { fetchFileFromDrive, uploadFileToDrive } from './driveStorage';
 import { extractAdpPreview } from '../utils/adpHandler';
 import { showToast } from '../utils/mediaCache';
-import { renderShapeSVG } from '../components/CanvasArea';
+import { renderShapeSVG } from '../shapes/shapeSvgRenderer';
 import './OnlineStudio.css';
 
 const CATEGORIES = [
@@ -93,8 +95,14 @@ export default function CommunityModal({
   const [selectedShapeId, setSelectedShapeId] = useState('');
   const [uploading, setUploading] = useState(false);
 
+  const [editingAsset, setEditingAsset] = useState(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editCat, setEditCat] = useState('sticker');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const profileWrapRef = useRef(null);
   const configured = isFirebaseReady();
+  const isAdmin = isOwnerUser(user);
 
   useEffect(() => {
     const closeMenu = (e) => {
@@ -125,6 +133,7 @@ export default function CommunityModal({
     }
     if (!open) {
       setMenuOpen(false);
+      setEditingAsset(null);
     }
   }, [open, configured]);
 
@@ -149,6 +158,7 @@ export default function CommunityModal({
         await signOutGoogle();
         setOnlyMine(false);
         setUploadOpen(false);
+        setEditingAsset(null);
         showToast('Signed out', 'info');
       } else {
         await signInWithGoogle();
@@ -267,6 +277,37 @@ export default function CommunityModal({
     }
   };
 
+  const handleOpenEdit = (item) => {
+    setEditingAsset(item);
+    setEditTitle(item.title || '');
+    setEditCat(item.category || 'sticker');
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingAsset) return;
+    const cleanTitle = editTitle.trim();
+    if (!cleanTitle) {
+      showToast('Title cannot be empty', 'error');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const updated = await updateCommunityAsset(editingAsset.id, {
+        title: cleanTitle,
+        category: editCat
+      });
+      setAllItems((prev) =>
+        prev.map((x) => (x.id === editingAsset.id ? { ...x, ...updated } : x))
+      );
+      setEditingAsset(null);
+      showToast('Asset updated', 'success');
+    } catch (err) {
+      showToast(err?.message || 'Update failed', 'error');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleLike = async (item) => {
     if (!user) {
       showToast('Sign in to like', 'info');
@@ -338,6 +379,7 @@ export default function CommunityModal({
     try {
       await deleteCommunityAsset(item.id);
       setAllItems((prev) => prev.filter((x) => x.id !== item.id));
+      if (editingAsset?.id === item.id) setEditingAsset(null);
       showToast('Deleted', 'info');
     } catch {
       showToast('Delete failed', 'error');
@@ -588,20 +630,31 @@ export default function CommunityModal({
           <div className="onl-grid">
             {filteredItems.map((item) => {
               const isLiked = Boolean(user && Array.isArray(item.likedBy) && item.likedBy.includes(user.uid));
-              const isOwner = Boolean(user && user.uid === item.authorUid);
+              const canManage = Boolean(user && (user.uid === item.authorUid || isAdmin));
               const thumb = item.thumbData || item.previewUrl;
 
               return (
                 <div key={item.id} className="onl-card">
-                  {isOwner && (
-                    <button
-                      type="button"
-                      className="asset-del-btn"
-                      onClick={() => handleDelete(item)}
-                      title="Delete"
-                    >
-                      <Trash2 size={9} />
-                    </button>
+                  {canManage && (
+                    <>
+                      <button
+                        type="button"
+                        className="asset-del-btn"
+                        style={{ right: 17, background: '#0284c7' }}
+                        onClick={() => handleOpenEdit(item)}
+                        title="Edit"
+                      >
+                        <Edit3 size={9} />
+                      </button>
+                      <button
+                        type="button"
+                        className="asset-del-btn"
+                        onClick={() => handleDelete(item)}
+                        title="Delete"
+                      >
+                        <Trash2 size={9} />
+                      </button>
+                    </>
                   )}
 
                   <div className="onl-preview cp-checker">
@@ -683,6 +736,61 @@ export default function CommunityModal({
           </div>
         )}
       </div>
+
+      {editingAsset && (
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 260 }}
+          onClick={() => !savingEdit && setEditingAsset(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h4 style={{ marginBottom: 8 }}>Edit Asset</h4>
+            <div className="scroll-row" style={{ marginBottom: 8 }}>
+              {UPLOAD_CATS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`px-toggle-pill ${editCat === c.id ? 'on' : ''}`}
+                  onClick={() => setEditCat(c.id)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              autoFocus
+              className="modal-textarea"
+              style={{ marginTop: 4, marginBottom: 12, padding: '8px 10px', fontSize: 13 }}
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveEdit();
+              }}
+              placeholder="Title..."
+            />
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={savingEdit}
+                onClick={() => setEditingAsset(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ background: '#0284c7' }}
+                disabled={savingEdit}
+                onClick={handleSaveEdit}
+              >
+                {savingEdit ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

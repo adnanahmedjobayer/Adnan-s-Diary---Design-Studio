@@ -5,15 +5,12 @@ import {
   PenTool, Sun, Sparkles, Sliders, RefreshCw, Box, FlipVertical,
   Trash2, ArrowLeft, Check, Eraser, Crop, Brush
 } from 'lucide-react';
-import { renderShapeSVG } from '../CanvasArea';
-import { getLibraryStickers } from '../../library/stickers/loadStickers';
-import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../../utils/userLibrary';
-import { showToast } from '../../utils/mediaCache';
+import { renderShapeSVG } from './shapeSvgRenderer';
 import ShapeStylePresets from './ShapeStylePresets';
 import ShapeToolsEditor from './ShapeToolsEditor';
-
-import { USEFUL_SHAPES } from '../../shapes/shapeCatalog';
-export { USEFUL_SHAPES };
+import { getLibraryStickers } from '../library/stickers/loadStickers';
+import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../utils/userLibrary';
+import { dataUrlToBlobUrl, showToast } from '../utils/mediaCache';
 
 const SHAPE_NAV_ITEMS = [
   { id: 'presets', label: 'Styles', icon: Wand2 },
@@ -56,7 +53,6 @@ const SHAPE_NAV_ITEMS = [
 export default function ShapePanel({
   selectedLayer,
   updateLayer,
-  onAddShape,
   onAddCustomShape,
   onOpenShapeBuilder,
   userCustomShapes = [],
@@ -72,7 +68,7 @@ export default function ShapePanel({
   onPasteStyle,
   onRequestDelete
 }) {
-  const [mode, setMode] = useState('shapes');
+  const [mode, setMode] = useState('my-shapes');
   const [activeTool, setActiveTool] = useState(null);
   const [forceLibrary, setForceLibrary] = useState(false);
   const [userStickers, setUserStickers] = useState([]);
@@ -99,7 +95,7 @@ export default function ShapePanel({
       setUserStickers((prev) => [saved, ...prev]);
       setMode('my-stickers');
       setForceLibrary(false);
-      onAddStickerUrl?.(saved.src, saved.name);
+      onAddStickerUrl?.(dataUrlToBlobUrl(saved.src), saved.name);
     } catch {
       showToast('Failed to load sticker', 'error');
     } finally {
@@ -196,9 +192,6 @@ export default function ShapePanel({
               <ArrowLeft size={11} /> Edit
             </button>
           )}
-          <button className={`chip-btn ${mode === 'shapes' ? 'active' : ''}`} style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => setMode('shapes')}>
-            Shapes
-          </button>
           <button className={`chip-btn ${mode === 'my-shapes' ? 'active' : ''}`} style={{ padding: '2px 9px', fontSize: 11 }} onClick={() => setMode('my-shapes')}>
             My Shapes ({userCustomShapes.length})
           </button>
@@ -216,8 +209,8 @@ export default function ShapePanel({
         </label>
       </div>
 
-      {mode === 'shapes' && (
-        <div className="scroll-row">
+      {mode === 'my-shapes' && (
+        <div className="scroll-row" style={{ paddingTop: 4 }}>
           <div
             className="shape-item"
             style={{ borderColor: '#38bdf8', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', flexDirection: 'column', minWidth: 52, gap: 2 }}
@@ -226,25 +219,6 @@ export default function ShapePanel({
           >
             <Plus size={16} />
             <span style={{ fontSize: 9, fontWeight: 700 }}>Build</span>
-          </div>
-
-          {USEFUL_SHAPES.map((sh) => (
-            <div key={sh.id} className="shape-item" title={sh.label} onClick={() => { setForceLibrary(false); onAddShape(sh.id); }}>
-              <div style={{ width: 26, height: 26 }}>{renderShapeSVG(sh.id, '#e2e8f0', 0.95)}</div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {mode === 'my-shapes' && (
-        <div className="scroll-row" style={{ paddingTop: 4 }}>
-          <div
-            className="shape-item"
-            style={{ borderColor: '#38bdf8', background: 'rgba(56,189,248,0.14)', color: '#38bdf8', flexDirection: 'column', minWidth: 52, gap: 2 }}
-            onClick={() => onOpenShapeBuilder?.()}
-          >
-            <Plus size={16} />
-            <span style={{ fontSize: 9, fontWeight: 700 }}>New</span>
           </div>
 
           {userCustomShapes.map((sh) => (
@@ -259,7 +233,7 @@ export default function ShapePanel({
               }}
             >
               <div style={{ width: 28, height: 28 }}>
-                {renderShapeSVG('custom', sh.color || '#e2e8f0', 0.95, null, 0, sh.customShape)}
+                {renderShapeSVG('custom', sh.color || '#e2e8f0', 0.95, null, 0, sh.customShape, `mysh_${sh.id}`)}
               </div>
               <button
                 className="asset-del-btn"
@@ -276,7 +250,7 @@ export default function ShapePanel({
 
           {userCustomShapes.length === 0 && (
             <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>
-              No saved custom shapes yet.
+              Tap "Build" to create a custom shape.
             </div>
           )}
         </div>
@@ -297,12 +271,15 @@ export default function ShapePanel({
 
       {mode === 'my-stickers' && (
         <div className="scroll-row" style={{ paddingTop: 4 }}>
-          {userStickers.map((st) => (
-            <div key={st.id} className="shape-item" style={{ position: 'relative' }} title={st.name} onClick={() => { setForceLibrary(false); onAddStickerUrl?.(st.src, st.name); }}>
-              <img src={st.src} alt={st.name} style={{ width: 30, height: 30, objectFit: 'contain' }} />
-              <button className="asset-del-btn" title="Delete" onClick={(e) => handleDeleteSticker(e, st.id)}><X size={10} /></button>
-            </div>
-          ))}
+          {userStickers.map((st) => {
+            const thumbUrl = dataUrlToBlobUrl(st.src);
+            return (
+              <div key={st.id} className="shape-item" style={{ position: 'relative' }} title={st.name} onClick={() => { setForceLibrary(false); onAddStickerUrl?.(thumbUrl, st.name); }}>
+                <img src={thumbUrl} alt={st.name} style={{ width: 30, height: 30, objectFit: 'contain' }} />
+                <button className="asset-del-btn" title="Delete" onClick={(e) => handleDeleteSticker(e, st.id)}><X size={10} /></button>
+              </div>
+            );
+          })}
           {userStickers.length === 0 && (
             <div style={{ fontSize: 11, color: '#64748b', padding: '12px 4px' }}>Tap "+ Sticker" to add your own.</div>
           )}

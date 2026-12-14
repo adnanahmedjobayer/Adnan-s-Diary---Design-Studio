@@ -21,13 +21,20 @@ import {
   initializeFirestore,
   limit,
   orderBy,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   query,
   serverTimestamp,
   updateDoc
 } from 'firebase/firestore';
 import { FIREBASE_CONFIG, isFirebaseReady } from './firebaseConfig';
+
+export const OWNER_EMAIL = 'akborhosen002@gmail.com';
+
+export function isOwnerUser(user) {
+  return Boolean(
+    user &&
+    String(user.email || '').trim().toLowerCase() === OWNER_EMAIL
+  );
+}
 
 let appInstance = null;
 let authInstance = null;
@@ -44,7 +51,7 @@ function ensureFirebase() {
     authInstance = getAuth(appInstance);
     try {
       dbInstance = initializeFirestore(appInstance, {
-        localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+        experimentalForceLongPolling: true
       });
     } catch {
       dbInstance = getFirestore(appInstance);
@@ -53,7 +60,11 @@ function ensureFirebase() {
     providerInstance.setCustomParameters({ prompt: 'select_account' });
     getRedirectResult(authInstance).catch(() => {});
   }
-  return { auth: authInstance, db: dbInstance, provider: providerInstance };
+  return { app: appInstance, auth: authInstance, db: dbInstance, provider: providerInstance };
+}
+
+export function getSharedFirebase() {
+  return ensureFirebase();
 }
 
 export function getCachedCommunityAssets() {
@@ -142,6 +153,20 @@ export async function createCommunityAsset(payload) {
   return localItem;
 }
 
+export async function updateCommunityAsset(assetId, patch) {
+  const fb = ensureFirebase();
+  if (!fb || !assetId) throw new Error('Firebase config missing');
+  const cleanPatch = {};
+  if (typeof patch?.title === 'string') cleanPatch.title = patch.title.trim();
+  if (typeof patch?.category === 'string') cleanPatch.category = patch.category;
+  await updateDoc(doc(fb.db, 'community_assets', assetId), cleanPatch);
+  assetsMemCache = {
+    ...assetsMemCache,
+    items: assetsMemCache.items.map((x) => (x.id === assetId ? { ...x, ...cleanPatch } : x))
+  };
+  return cleanPatch;
+}
+
 export async function toggleAssetLike(assetId, uid, currentlyLiked) {
   const fb = ensureFirebase();
   if (!fb || !uid) return;
@@ -215,6 +240,20 @@ export async function createCommunityQuote(payload) {
   const localItem = { id: docRef.id, ...baseData, createdAt: { seconds: Math.floor(Date.now() / 1000) } };
   quotesMemCache = { items: [localItem, ...quotesMemCache.items], at: Date.now() };
   return localItem;
+}
+
+export async function updateCommunityQuote(quoteId, patch) {
+  const fb = ensureFirebase();
+  if (!fb || !quoteId) throw new Error('Firebase config missing');
+  const cleanPatch = {};
+  if (typeof patch?.text === 'string') cleanPatch.text = patch.text.trim();
+  if (typeof patch?.category === 'string') cleanPatch.category = patch.category;
+  await updateDoc(doc(fb.db, 'community_quotes', quoteId), cleanPatch);
+  quotesMemCache = {
+    ...quotesMemCache,
+    items: quotesMemCache.items.map((x) => (x.id === quoteId ? { ...x, ...cleanPatch } : x))
+  };
+  return cleanPatch;
 }
 
 export async function toggleQuoteLike(quoteId, uid, currentlyLiked) {

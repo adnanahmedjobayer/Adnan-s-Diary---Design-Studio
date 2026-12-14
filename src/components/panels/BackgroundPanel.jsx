@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { getLibraryBackgrounds } from '../../library/backgrounds/loadBackgrounds';
 import { deleteUserAsset, getUserAssets, saveUserImageAsset } from '../../utils/userLibrary';
-import { showToast } from '../../utils/mediaCache';
+import { dataUrlToBlobUrl, showToast } from '../../utils/mediaCache';
 import { DEFAULT_PATTERN, PATTERN_LIST, getPatternCssStyle } from '../../utils/patternMaker';
 import { DEFAULT_MOOD_FILTER, MOOD_FILTERS } from '../../utils/moodFilters';
 import StepperSlider from './StepperSlider';
@@ -78,7 +78,7 @@ export default function BackgroundPanel({
         id: saved.id,
         transparent: false,
         useImage: true,
-        imageSrc: saved.imageSrc,
+        imageSrc: dataUrlToBlobUrl(saved.imageSrc),
         imageOpacity: 0.85
       });
     } catch {
@@ -487,18 +487,21 @@ export default function BackgroundPanel({
                 </div>
               ) : (
                 <div className="scroll-row">
-                  {userBgs.map((b) => (
-                    <div
-                      key={b.id}
-                      className="theme-card"
-                      style={{ width: 54, height: 54, minWidth: 54, background: '#1e293b', overflow: 'visible' }}
-                      onClick={() => setBgConfig({ ...bgConfig, id: b.id, transparent: false, useImage: true, imageSrc: b.imageSrc, imageOpacity: 0.85 })}
-                    >
-                      <img src={b.imageSrc} alt={b.name} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', borderRadius: 10 }} />
-                      <button className="asset-del-btn" onClick={(e) => handleDeleteUserBg(e, b)} title="Delete"><X size={10} /></button>
-                      <span style={{ fontSize: 9 }}>{b.name}</span>
-                    </div>
-                  ))}
+                  {userBgs.map((b) => {
+                    const bgUrl = dataUrlToBlobUrl(b.imageSrc);
+                    return (
+                      <div
+                        key={b.id}
+                        className="theme-card"
+                        style={{ width: 54, height: 54, minWidth: 54, background: '#1e293b', overflow: 'visible' }}
+                        onClick={() => setBgConfig({ ...bgConfig, id: b.id, transparent: false, useImage: true, imageSrc: bgUrl, imageOpacity: 0.85 })}
+                      >
+                        <img src={bgUrl} alt={b.name} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', borderRadius: 10 }} />
+                        <button className="asset-del-btn" onClick={(e) => handleDeleteUserBg(e, b)} title="Delete"><X size={10} /></button>
+                        <span style={{ fontSize: 9 }}>{b.name}</span>
+                      </div>
+                    );
+                  })}
                   {userBgs.length === 0 && (
                     <span style={{ fontSize: 11, color: '#64748b' }}>Upload from Gallery to save here.</span>
                   )}
