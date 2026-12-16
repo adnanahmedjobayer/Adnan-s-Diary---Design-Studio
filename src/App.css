@@ -1453,3 +1453,73 @@ body {
   position: absolute;
   inset: -8px;
 }
+
+html,
+body {
+  overscroll-behavior: none;
+}
+
+.boot-icon-wrap {
+  width: 78px;
+  height: 78px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.boot-ring-spin {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #38bdf8, #a855f7, #f43f5e, #38bdf8);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  animation: bootSpin 1.35s linear infinite;
+}
+
+.boot-icon-core {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #172554 0%, #1e1b4b 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 26px rgba(56, 189, 248, 0.25);
+}
+
+.boot-pen-draw {
+  stroke-dasharray: 120;
+  stroke-dashoffset: 120;
+  animation: bootDraw 1.2s ease-out forwards infinite alternate;
+}
+
+@keyframes bootSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes bootDraw {
+  from { stroke-dashoffset: 120; }
+  to { stroke-dashoffset: 0; }
+}
+
+.notif-badge-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #141e30;
+  pointer-events: none;
+}

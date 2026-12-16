@@ -43,6 +43,7 @@ let providerInstance = null;
 
 let assetsMemCache = { items: [], at: 0 };
 let quotesMemCache = { items: [], at: 0 };
+let notifsMemCache = { items: [], at: 0 };
 
 function ensureFirebase() {
   if (!isFirebaseReady()) return null;
@@ -118,6 +119,49 @@ export async function signOutGoogle() {
   const fb = ensureFirebase();
   if (!fb) return;
   await signOut(fb.auth);
+}
+
+export async function fetchAppNotifications(force = false) {
+  const fb = ensureFirebase();
+  if (!fb) return [];
+  if (!force && notifsMemCache.items.length > 0 && Date.now() - notifsMemCache.at < 60000) {
+    return notifsMemCache.items;
+  }
+  const col = collection(fb.db, 'app_notifications');
+  const q = query(col, orderBy('createdAt', 'desc'), limit(25));
+  const snap = await getDocs(q);
+  const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  notifsMemCache = { items: list, at: Date.now() };
+  return list;
+}
+
+export async function createAppNotification({ type = 'update', version = '', title, message }) {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error('Firebase config missing');
+  const col = collection(fb.db, 'app_notifications');
+  const baseData = {
+    type: type === 'notice' ? 'notice' : 'update',
+    version: String(version || '').trim(),
+    title: String(title || '').trim(),
+    message: String(message || '').trim()
+  };
+  const docRef = await addDoc(col, {
+    ...baseData,
+    createdAt: serverTimestamp()
+  });
+  const localItem = { id: docRef.id, ...baseData, createdAt: { seconds: Math.floor(Date.now() / 1000) } };
+  notifsMemCache = { items: [localItem, ...notifsMemCache.items], at: Date.now() };
+  return localItem;
+}
+
+export async function deleteAppNotification(notifId) {
+  const fb = ensureFirebase();
+  if (!fb || !notifId) return;
+  notifsMemCache = {
+    ...notifsMemCache,
+    items: notifsMemCache.items.filter((x) => x.id !== notifId)
+  };
+  await deleteDoc(doc(fb.db, 'app_notifications', notifId));
 }
 
 export async function fetchCommunityAssets(force = false) {

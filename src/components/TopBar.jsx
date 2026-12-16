@@ -4,7 +4,7 @@ import {
   Layers, Edit3, Trash2, Magnet, MoreVertical,
   Type, Sticker, Shapes, Brush, ImagePlus,
   FileArchive, Image as ImageIcon, Maximize2, FolderOpen,
-  CheckCircle2, Stamp, ZoomIn, Upload, X, Check
+  CheckCircle2, Stamp, ZoomIn, Upload, X, Check, Bell
 } from 'lucide-react';
 
 const TopBar = memo(function TopBar({
@@ -18,6 +18,9 @@ const TopBar = memo(function TopBar({
   onStartDrawing,
   onAddGalleryPhoto,
   onOpenQuotes,
+  unreadNotifCount = 0,
+  hasUpdateAlert = false,
+  onOpenNotifications,
   onExportAdp,
   onSaveImage,
   onSaveDraft,
@@ -146,6 +149,23 @@ const TopBar = memo(function TopBar({
               }}
             >
               <Quote size={16} />
+            </button>
+
+            <button
+              className={`icon-btn ${hasUpdateAlert ? 'active' : ''}`}
+              title="Updates & Notices"
+              style={{ position: 'relative' }}
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenNotifications?.();
+              }}
+            >
+              <Bell size={16} />
+              {(unreadNotifCount > 0 || hasUpdateAlert) && (
+                <span className="notif-badge-dot">
+                  {unreadNotifCount > 9 ? '9+' : unreadNotifCount > 0 ? unreadNotifCount : '!'}
+                </span>
+              )}
             </button>
 
             <div className="topbar-dropdown-wrap">
