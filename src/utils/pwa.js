@@ -3,6 +3,7 @@ const INSTALL_EVENT = 'adnans-install-ready';
 const UPDATE_EVENT = 'adnans-app-update';
 const DISMISS_KEY = 'adnans_pwa_install_dismissed_v1';
 const VER_KEY = 'adnans_app_build_ver_v1';
+const SHARED_INBOX = 'adnans-shared-inbox';
 
 let deferredPrompt = null;
 let lastOfflineState = { active: false, done: false, percent: 0, label: '', doneCount: 0, total: 0 };
@@ -74,22 +75,14 @@ export function getNotifPermission() {
 
 export async function requestBrowserNotifPermission() {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
-  try {
-    return await Notification.requestPermission();
-  } catch {
-    return 'denied';
-  }
+  try { return await Notification.requestPermission(); } catch { return 'denied'; }
 }
 
 export function sendLocalBrowserNotif(title, body) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
   try {
-    new Notification(title || "Adnan's Diary", {
-      body: body || '',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png'
-    });
+    new Notification(title || "Adnan's Diary", { body: body || '', icon: '/icon-192.png', badge: '/icon-192.png' });
   } catch {}
 }
 
@@ -121,30 +114,69 @@ export async function checkLiveVersionUpdate() {
     const data = await res.json();
     if (!data?.version) return false;
     const saved = localStorage.getItem(VER_KEY);
-    if (!saved) {
-      localStorage.setItem(VER_KEY, data.version);
-      return false;
-    }
-    if (saved !== data.version) {
-      emitAppUpdate({ available: true, version: data.version });
-      return true;
-    }
+    if (!saved) { localStorage.setItem(VER_KEY, data.version); return false; }
+    if (saved !== data.version) { emitAppUpdate({ available: true, version: data.version }); return true; }
   } catch {}
   return false;
+}
+
+export async function triggerManualOfflineSync() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, reason: 'offline' };
+  }
+  if (!('serviceWorker' in navigator)) {
+    return { ok: false, reason: 'unsupported' };
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.update().catch(() => {});
+    const target = navigator.serviceWorker.controller || reg.active;
+    if (!target) return { ok: false, reason: 'nosw' };
+    target.postMessage({ type: 'PURGE_ALL_CACHES' });
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
+export async function consumeSharedInboxMedia() {
+  if (typeof caches === 'undefined') return null;
+  try {
+    const inbox = await caches.open(SHARED_INBOX);
+    const imgRes = await inbox.match('/__shared_image__');
+    const txtRes = await inbox.match('/__shared_text__');
+    let imageDataUrl = null;
+    let sharedText = null;
+
+    if (imgRes) {
+      const blob = await imgRes.blob();
+      imageDataUrl = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onloadend = () => resolve(typeof r.result === 'string' ? r.result : null);
+        r.readAsDataURL(blob);
+      });
+      await inbox.delete('/__shared_image__');
+    }
+    if (txtRes) {
+      sharedText = await txtRes.text();
+      await inbox.delete('/__shared_text__');
+    }
+    if (!imageDataUrl && !sharedText) return null;
+    return { imageDataUrl, sharedText };
+  } catch {
+    return null;
+  }
 }
 
 export async function forceCleanCacheAndUpdate() {
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => k !== SHARED_INBOX).map((k) => caches.delete(k)));
     }
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
       await Promise.all(regs.map((r) => r.update().catch(() => {})));
-      regs.forEach((r) => {
-        if (r.waiting) r.waiting.postMessage({ type: 'SKIP_WAITING' });
-      });
     }
     const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
     if (res && res.ok) {

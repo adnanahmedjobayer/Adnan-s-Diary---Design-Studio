@@ -10,6 +10,7 @@ import { registerAllUserFonts, saveUserFont, saveUserImageAsset } from './utils/
 import {
   canShowNativeInstall,
   checkLiveVersionUpdate,
+  consumeSharedInboxMedia,
   isIosBrowser,
   markInstallPopupDismissed,
   sendLocalBrowserNotif,
@@ -17,6 +18,7 @@ import {
   subscribeAppUpdate,
   subscribeInstallReady,
   subscribeOfflineProgress,
+  triggerManualOfflineSync,
   triggerPwaInstall
 } from './utils/pwa';
 import { saveAutoProject, loadAutoProject, clearAutoProject } from './utils/autoSave';
@@ -113,7 +115,14 @@ const snapsEqual = (a, b) => {
 
 const hydrateProjectForLiveState = (bg, lys = []) => {
   const nextBg = { ...(bg || INITIAL_BG) };
+  const origBgImg = nextBg.imageSrc;
   if (nextBg.imageSrc) nextBg.imageSrc = dataUrlToBlobUrl(nextBg.imageSrc);
+  if (nextBg.rawImageSrc) {
+    nextBg.rawImageSrc =
+      nextBg.rawImageSrc === origBgImg
+        ? nextBg.imageSrc
+        : dataUrlToBlobUrl(nextBg.rawImageSrc);
+  }
   const nextLayers = (lys || []).map((l) => {
     const copy = l.customShape ? { ...l, customShape: { ...l.customShape } } : { ...l };
     const origSrc = copy.src;
@@ -271,6 +280,8 @@ export default function App() {
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const authInitRef = useRef(false);
+  const externalLaunchHandledRef = useRef(false);
+  const executeImportAdpRef = useRef(null);
 
   const overlayPushedRef = useRef(false);
   const closingByBackRef = useRef(false);
@@ -325,6 +336,57 @@ export default function App() {
       });
     });
 
+    consumeSharedInboxMedia().then((shared) => {
+      if (!shared) return;
+      externalLaunchHandledRef.current = true;
+      if (window.location.search.includes('shared=')) {
+        try { window.history.replaceState({}, '', '/'); } catch {}
+      }
+      if (shared.imageDataUrl) {
+        const newId = uid();
+        const blobSrc = dataUrlToBlobUrl(shared.imageDataUrl);
+        setLayers((prev) => [
+          ...prev,
+          { id: newId, type: 'image', label: 'Shared Photo', src: blobSrc, x: 50, y: 50, width: 180, opacity: 1, z: prev.length + 10 }
+        ]);
+        setSelectedId(newId);
+        setActiveTab(2);
+        setRecoveryData(null);
+        setAutoSaveReady(true);
+        showToast('Shared photo added to canvas', 'success');
+      } else if (shared.sharedText) {
+        const newId = uid();
+        setLayers((prev) => [
+          ...prev,
+          { id: newId, type: 'text', text: shared.sharedText, font: getDefaultFont(), fontSize: 22, color: '#f8fafc', x: 50, y: 50, width: null, shadow: true, z: prev.length + 10 }
+        ]);
+        setSelectedId(newId);
+        setActiveTab(1);
+        setRecoveryData(null);
+        setAutoSaveReady(true);
+        showToast('Shared text added to canvas', 'success');
+      }
+    });
+
+    if ('launchQueue' in window) {
+      window.launchQueue.setConsumer(async (launchParams) => {
+        if (!launchParams?.files?.length) return;
+        try {
+          const file = await launchParams.files[0].getFile();
+          if (file && file.name.toLowerCase().endsWith('.adp')) {
+            externalLaunchHandledRef.current = true;
+            setRecoveryData(null);
+            setAutoSaveReady(true);
+            const buffer = await file.arrayBuffer();
+            await executeImportAdpRef.current?.(buffer);
+            showToast(`Opened ${file.name}`, 'success');
+          }
+        } catch {
+          showToast('Failed to open .adp file', 'error');
+        }
+      });
+    }
+
     return () => {
       unsubDrafts();
       registerCanvasSampler(null);
@@ -340,8 +402,8 @@ export default function App() {
   }, [communityOpen, quotesOpen, notifsOpen]);
 
   useEffect(() => {
-    const t1 = setTimeout(() => setBootSplash('hiding'), 420);
-    const t2 = setTimeout(() => setBootSplash('gone'), 720);
+    const t1 = setTimeout(() => setBootSplash('hiding'), 1050);
+    const t2 = setTimeout(() => setBootSplash('gone'), 1380);
     return () => { clearTimeout(t1); clearTimeout(t2); };
   }, []);
 
@@ -395,7 +457,7 @@ export default function App() {
       if (shouldAutoShowInstallPopup()) setInstallPopupOpen(true);
     };
     const unsubInst = subscribeInstallReady(checkInstall);
-    const initCheckTimer = setTimeout(checkInstall, 900);
+    const initCheckTimer = setTimeout(checkInstall, 1500);
     const notifBootTimer = setTimeout(() => refreshNotifications(false, true), 2600);
 
     const onBackOnline = () => {
@@ -536,6 +598,10 @@ export default function App() {
     let mounted = true;
     loadAutoProject().then((saved) => {
       if (!mounted) return;
+      if (externalLaunchHandledRef.current) {
+        setAutoSaveReady(true);
+        return;
+      }
       if (saved && Array.isArray(saved.layers) && saved.bgConfig) setRecoveryData(saved);
       else setAutoSaveReady(true);
     });
@@ -866,6 +932,7 @@ export default function App() {
       showToast(err.message, 'error');
     }
   };
+  executeImportAdpRef.current = executeImportAdp;
 
   const handleApplyTheme = async (theme) => {
     if (autoSaveEnabled && hasAutoSavedWork) { setConfirmThemeSwitch({ type: 'defaultTheme', theme }); return; }
@@ -1048,7 +1115,10 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setBgConfig({ ...bgConfig, transparent: false, useImage: true, imageSrc: dataUrlToBlobUrl(reader.result), imageOpacity: 1 });
+    reader.onload = () => {
+      const bgUrl = dataUrlToBlobUrl(reader.result);
+      setBgConfig({ ...bgConfig, libId: null, transparent: false, useImage: true, imageSrc: bgUrl, rawImageSrc: bgUrl, bgCrop: null, imageOpacity: 1 });
+    };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
@@ -1148,6 +1218,16 @@ export default function App() {
     });
   };
 
+  const handleManualOfflineSync = useCallback(async () => {
+    const res = await triggerManualOfflineSync();
+    if (!res.ok) {
+      if (res.reason === 'offline') showToast('Connect to internet first to sync', 'error');
+      else showToast('Offline sync unavailable right now', 'info');
+      return;
+    }
+    showToast('Refreshing offline cache...', 'info');
+  }, []);
+
   const handleInstallAction = useCallback(async () => {
     if (canShowNativeInstall()) { await triggerPwaInstall(); setCanInstall(canShowNativeInstall()); }
     else markInstallPopupDismissed();
@@ -1182,7 +1262,8 @@ export default function App() {
     }
     if (category === 'background' && file) {
       const saved = await saveUserImageAsset('backgrounds', file);
-      setBgConfig({ ...bgConfig, id: saved.id, transparent: false, useImage: true, imageSrc: dataUrlToBlobUrl(saved.imageSrc), imageOpacity: 0.85 });
+      const bgUrl = dataUrlToBlobUrl(saved.imageSrc);
+      setBgConfig({ ...bgConfig, id: saved.id, libId: null, transparent: false, useImage: true, imageSrc: bgUrl, rawImageSrc: bgUrl, bgCrop: null, imageOpacity: 0.85 });
       setCommunityOpen(false); showToast('Background saved & applied', 'success'); return;
     }
     if (category === 'theme' && blob) {
@@ -1292,6 +1373,7 @@ export default function App() {
             unreadNotifCount={unreadNotifCount}
             hasUpdateAlert={swUpdateAvailable}
             onOpenNotifications={handleOpenNotifications}
+            onManualOfflineSync={handleManualOfflineSync}
             onExportAdp={handleExportAdp}
             onSaveImage={handleOpenSaveModal}
             onSaveDraft={handleOpenSaveDraft}
@@ -1423,13 +1505,22 @@ export default function App() {
         {exportModal && (
           <ExportModal open={exportModal} onClose={() => setExportModal(false)} canvasSize={canvasSize} exportName={exportName} setExportName={setExportName} exportFormat={exportFormat} setExportFormat={setExportFormat} exportScale={exportScale} setExportScale={setExportScale} exportQuality={exportQuality} setExportQuality={setExportQuality} exporting={exporting} bgTransparent={!!bgConfig.transparent} onConfirm={handleConfirmSaveImage} />
         )}
-        {cropModalOpen && bgConfig.imageSrc && (
+        {cropModalOpen && (bgConfig.rawImageSrc || bgConfig.imageSrc) && (
           <BgCropModal
-            imageSrc={bgConfig.imageSrc}
+            imageSrc={bgConfig.rawImageSrc || bgConfig.imageSrc}
             canvasSize={canvasSize}
+            initialCrop={bgConfig.bgCrop || null}
             onCancel={() => setCropModalOpen(false)}
-            onApply={(croppedSrc, nextSize) => {
-              setBgConfig({ ...bgConfig, useImage: true, transparent: false, imageSrc: dataUrlToBlobUrl(croppedSrc) });
+            onApply={(croppedSrc, nextSize, cropMeta) => {
+              const mainRaw = bgConfig.rawImageSrc || bgConfig.imageSrc;
+              setBgConfig({
+                ...bgConfig,
+                useImage: true,
+                transparent: false,
+                rawImageSrc: mainRaw,
+                bgCrop: cropMeta || null,
+                imageSrc: dataUrlToBlobUrl(croppedSrc)
+              });
               if (nextSize) setCanvasSize(nextSize);
               setCropModalOpen(false);
             }}
@@ -1590,7 +1681,11 @@ export default function App() {
               </svg>
             </div>
           </div>
-          <div className="boot-logo">Aᴅɴꫝɴ's Dɪᴀʀʏ</div>
+          <div className="boot-write-wrap">
+            <div className="boot-write-bn">আদনান ডাইরি</div>
+            <div className="boot-write-line" />
+            <div className="boot-write-en">Aᴅɴꫝɴ&apos;s Dɪᴀʀʏ</div>
+          </div>
           <div className="boot-bar-track"><div className="boot-bar-fill" /></div>
           <div style={{ fontSize: 11, color: '#94a3b8' }}>Preparing studio...</div>
         </div>
@@ -1620,7 +1715,7 @@ export default function App() {
               <div className="install-badge"><span style={{ fontSize: 18, fontWeight: 900 }}>A</span></div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 15, fontWeight: 800, color: '#f8fafc' }}>Install Adnan's Diary</div>
-                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>Fast offline editor & full-screen app experience</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>Fast offline editor &amp; full-screen app experience</div>
               </div>
             </div>
             {isIosBrowser() && !canInstall && (

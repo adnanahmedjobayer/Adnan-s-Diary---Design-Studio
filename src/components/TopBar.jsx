@@ -4,7 +4,7 @@ import {
   Layers, Edit3, Trash2, Magnet, MoreVertical,
   Type, Sticker, Shapes, Brush, ImagePlus,
   FileArchive, Image as ImageIcon, Maximize2, FolderOpen,
-  CheckCircle2, Stamp, ZoomIn, Upload, X, Check, Bell
+  CheckCircle2, Stamp, ZoomIn, Upload, X, Check, Bell, RefreshCw
 } from 'lucide-react';
 
 const TopBar = memo(function TopBar({
@@ -21,6 +21,7 @@ const TopBar = memo(function TopBar({
   unreadNotifCount = 0,
   hasUpdateAlert = false,
   onOpenNotifications,
+  onManualOfflineSync,
   onExportAdp,
   onSaveImage,
   onSaveDraft,
@@ -224,6 +225,10 @@ const TopBar = memo(function TopBar({
                   <button className="dropdown-item" onClick={() => runAction(onToggleAutoSave)}>
                     <CheckCircle2 size={15} color={autoSaveEnabled ? '#38bdf8' : '#64748b'} />
                     <span>Auto Save: {autoSaveEnabled ? 'On' : 'Off'}</span>
+                  </button>
+                  <button className="dropdown-item" onClick={() => runAction(onManualOfflineSync)}>
+                    <RefreshCw size={15} color="#38bdf8" />
+                    <span>Sync Offline Cache</span>
                   </button>
                   <button className="dropdown-item" disabled={backupBusy} onClick={() => runAction(onBackupData)}>
                     <FileArchive size={15} color="#38bdf8" />

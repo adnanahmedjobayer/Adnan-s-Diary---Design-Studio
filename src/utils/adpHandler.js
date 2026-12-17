@@ -30,6 +30,34 @@ function toAppSourcePath(src) {
   return src;
 }
 
+function stripViteHash(pathStr = '') {
+  const file = String(pathStr).split('/').pop()?.split('?')[0] || '';
+  return file.replace(/-[a-zA-Z0-9_-]{6,}(\.[^.]+)$/, '$1').toLowerCase();
+}
+
+function findMatchingLibraryBg(bgObj, srcUrl = '') {
+  const libBgs = getLibraryBackgrounds() || [];
+  if (!libBgs.length) return null;
+
+  const targetId = bgObj?.libId || bgObj?.id;
+  if (targetId) {
+    const byId = libBgs.find((b) => b.id === targetId);
+    if (byId) return byId;
+  }
+
+  const normSrc = toAppSourcePath(srcUrl || bgObj?.rawImageSrc || bgObj?.imageSrc || '');
+  if (normSrc && !normSrc.startsWith('blob:') && !normSrc.startsWith('data:')) {
+    const exact = libBgs.find((b) => toAppSourcePath(b.imageSrc) === normSrc);
+    if (exact) return exact;
+    const baseName = stripViteHash(normSrc);
+    if (baseName) {
+      const byName = libBgs.find((b) => stripViteHash(b.imageSrc) === baseName);
+      if (byName) return byName;
+    }
+  }
+  return null;
+}
+
 function buildSourceSet(list, keys) {
   const set = new Set();
   for (const item of list || []) {
@@ -52,6 +80,59 @@ function isUserUploadedSrc(src, libSrcSet) {
   return src.startsWith('blob:') || src.startsWith('data:');
 }
 
+export async function renderCroppedImageFromMeta(src, cropMeta) {
+  if (!src || !cropMeta) return src;
+  try {
+    const img = new Image();
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.src = src;
+    await img.decode();
+
+    const rot = cropMeta.rot || 0;
+    const isRot90 = rot % 180 !== 0;
+    const srcW = isRot90 ? img.naturalHeight : img.naturalWidth;
+    const srcH = isRot90 ? img.naturalWidth : img.naturalHeight;
+    if (!srcW || !srcH) return src;
+
+    const tCan = document.createElement('canvas');
+    tCan.width = srcW;
+    tCan.height = srcH;
+    const tCtx = tCan.getContext('2d');
+    tCtx.translate(srcW / 2, srcH / 2);
+    tCtx.rotate((rot * Math.PI) / 180);
+    tCtx.scale(cropMeta.flipH ? -1 : 1, cropMeta.flipV ? -1 : 1);
+    tCtx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+
+    const sx = Math.max(0, (cropMeta.xPct || 0) * srcW);
+    const sy = Math.max(0, (cropMeta.yPct || 0) * srcH);
+    const sw = Math.max(2, (cropMeta.wPct || 1) * srcW);
+    const sh = Math.max(2, (cropMeta.hPct || 1) * srcH);
+
+    const sc = Math.min(1, 1440 / Math.max(sw, sh));
+    const outW = Math.max(1, Math.round(sw * sc));
+    const outH = Math.max(1, Math.round(sh * sc));
+
+    const out = document.createElement('canvas');
+    out.width = outW;
+    out.height = outH;
+    const oCtx = out.getContext('2d');
+    if (cropMeta.circleMode) {
+      oCtx.beginPath();
+      oCtx.ellipse(outW / 2, outH / 2, outW / 2, outH / 2, 0, 0, Math.PI * 2);
+      oCtx.closePath();
+      oCtx.clip();
+    }
+    oCtx.drawImage(tCan, sx, sy, sw, sh, 0, 0, outW, outH);
+
+    const blob = await new Promise((resolve) => out.toBlob(resolve, 'image/png'));
+    return blob ? URL.createObjectURL(blob) : out.toDataURL('image/png');
+  } catch {
+    return src;
+  }
+}
+
 export async function createAdpBlob({
   title = 'My Theme',
   bgConfig,
@@ -66,14 +147,24 @@ export async function createAdpBlob({
   const fontAssets = [];
   const appFontSources = [];
 
-  const libBgSrcs = buildSourceSet(getLibraryBackgrounds(), ['imageSrc', 'src']);
+  const libBgs = getLibraryBackgrounds();
+  const libBgSrcs = buildSourceSet(libBgs, ['imageSrc', 'src']);
   const libStickerSrcs = buildSourceSet(getLibraryStickers(), ['src']);
   const libFonts = getLibraryFonts() || [];
 
-  if (cleanBg.useImage && cleanBg.imageSrc) {
-    if (isUserUploadedSrc(cleanBg.imageSrc, libBgSrcs)) {
+  // ক্রপ করা ছবির বদলে মেইন (Uncropped) ব্যাকগ্রাউন্ড + bgCrop ডেটা JSON-এ সংরক্ষণ
+  const mainBgSrc = cleanBg.rawImageSrc || cleanBg.imageSrc;
+  delete cleanBg.rawImageSrc;
+
+  if (cleanBg.useImage && mainBgSrc) {
+    const matchedLib = findMatchingLibraryBg(cleanBg, mainBgSrc);
+    if (matchedLib) {
+      cleanBg.libId = matchedLib.id;
+      cleanBg.imageSrc = toAppSourcePath(matchedLib.imageSrc);
+      delete cleanBg.imageAsset;
+    } else if (isUserUploadedSrc(mainBgSrc, libBgSrcs)) {
       try {
-        const bgBlob = await srcToBlob(cleanBg.imageSrc);
+        const bgBlob = await srcToBlob(mainBgSrc);
         const ext = getExtFromMime(bgBlob.type, 'jpg');
         const assetPath = `assets/backgrounds/bg.${ext}`;
         zip.file(assetPath, bgBlob);
@@ -83,7 +174,7 @@ export async function createAdpBlob({
         console.warn('Background image pack skipped:', err);
       }
     } else {
-      cleanBg.imageSrc = toAppSourcePath(cleanBg.imageSrc);
+      cleanBg.imageSrc = toAppSourcePath(mainBgSrc);
       delete cleanBg.imageAsset;
     }
   }
@@ -180,9 +271,7 @@ export async function createAdpBlob({
       const fontData = await getFontBinaryForAdp(fontName, { onlyUser: true });
       if (fontData && fontData.buffer) {
         fontIdx += 1;
-        const safeBase =
-          fontName.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '') ||
-          'font';
+        const safeBase = fontName.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '') || 'font';
         const ext = fontData.ext || 'ttf';
         const assetPath = `assets/fonts/${safeBase}_${fontIdx}.${ext}`;
         zip.file(assetPath, fontData.buffer);
@@ -190,10 +279,7 @@ export async function createAdpBlob({
       } else {
         const libFont = libFonts.find((f) => f.name === fontName);
         if (libFont) {
-          appFontSources.push({
-            name: fontName,
-            src: libFont.url ? toAppSourcePath(libFont.url) : null
-          });
+          appFontSources.push({ name: fontName, src: libFont.url ? toAppSourcePath(libFont.url) : null });
         }
       }
     } catch (err) {
@@ -243,11 +329,7 @@ export async function extractAdpPreview(fileOrBlob) {
     } catch {}
   }
 
-  const thumbFile =
-    zip.file('thumbnail.png') ||
-    zip.file('thumbnail.jpg') ||
-    zip.file('thumbnail.webp');
-
+  const thumbFile = zip.file('thumbnail.png') || zip.file('thumbnail.jpg') || zip.file('thumbnail.webp');
   if (thumbFile) {
     const blob = await thumbFile.async('blob');
     thumbnail = URL.createObjectURL(blob);
@@ -266,13 +348,27 @@ export async function parseAdpFile(fileOrBlob) {
   const projectData = JSON.parse(await projectFile.async('string'));
   const restoredBg = { ...(projectData.bg || {}) };
 
+  let mainBgSrc = restoredBg.imageSrc || null;
   if (restoredBg.imageAsset) {
     const bgZipFile = zip.file(restoredBg.imageAsset);
     if (bgZipFile) {
       const blob = await bgZipFile.async('blob');
-      restoredBg.imageSrc = URL.createObjectURL(blob);
+      mainBgSrc = URL.createObjectURL(blob);
     }
     delete restoredBg.imageAsset;
+  } else if (restoredBg.useImage) {
+    const matchedLib = findMatchingLibraryBg(restoredBg, mainBgSrc);
+    if (matchedLib?.imageSrc) {
+      mainBgSrc = matchedLib.imageSrc;
+      restoredBg.libId = matchedLib.id;
+    }
+  }
+
+  if (mainBgSrc) {
+    restoredBg.rawImageSrc = mainBgSrc;
+    restoredBg.imageSrc = restoredBg.bgCrop
+      ? await renderCroppedImageFromMeta(mainBgSrc, restoredBg.bgCrop)
+      : mainBgSrc;
   }
 
   const restoredLayers = await Promise.all(
@@ -280,34 +376,22 @@ export async function parseAdpFile(fileOrBlob) {
       const copy = { ...layer };
       if (copy.srcAsset) {
         const assetFile = zip.file(copy.srcAsset);
-        if (assetFile) {
-          const blob = await assetFile.async('blob');
-          copy.src = URL.createObjectURL(blob);
-        }
+        if (assetFile) copy.src = URL.createObjectURL(await assetFile.async('blob'));
         delete copy.srcAsset;
       }
       if (copy.rawSrcAsset) {
         const rawFile = zip.file(copy.rawSrcAsset);
-        if (rawFile) {
-          const blob = await rawFile.async('blob');
-          copy.rawSrc = URL.createObjectURL(blob);
-        }
+        if (rawFile) copy.rawSrc = URL.createObjectURL(await rawFile.async('blob'));
         delete copy.rawSrcAsset;
       }
       if (copy.textureAsset) {
         const texFile = zip.file(copy.textureAsset);
-        if (texFile) {
-          const blob = await texFile.async('blob');
-          copy.textureSrc = URL.createObjectURL(blob);
-        }
+        if (texFile) copy.textureSrc = URL.createObjectURL(await texFile.async('blob'));
         delete copy.textureAsset;
       }
       if (copy.maskImageAsset) {
         const maskFile = zip.file(copy.maskImageAsset);
-        if (maskFile) {
-          const blob = await maskFile.async('blob');
-          copy.maskImageSrc = URL.createObjectURL(blob);
-        }
+        if (maskFile) copy.maskImageSrc = URL.createObjectURL(await maskFile.async('blob'));
         delete copy.maskImageAsset;
       }
       return copy;
@@ -321,8 +405,7 @@ export async function parseAdpFile(fileOrBlob) {
         const fFile = zip.file(meta.asset);
         if (!fFile) continue;
         loadedPaths.add(meta.asset);
-        const buffer = await fFile.async('arraybuffer');
-        await registerSessionAdpFont(meta.name, meta.ext || 'ttf', buffer);
+        await registerSessionAdpFont(meta.name, meta.ext || 'ttf', await fFile.async('arraybuffer'));
       } catch (err) {
         console.warn('v2 font load failed:', meta.name, err);
       }
@@ -330,21 +413,14 @@ export async function parseAdpFile(fileOrBlob) {
   }
 
   const fontEntries = Object.keys(zip.files).filter(
-    (name) =>
-      name.startsWith('assets/fonts/') &&
-      !zip.files[name].dir &&
-      !loadedPaths.has(name)
+    (name) => name.startsWith('assets/fonts/') && !zip.files[name].dir && !loadedPaths.has(name)
   );
   for (const fontPath of fontEntries) {
     try {
       const fileName = fontPath.split('/').pop();
       const ext = (fileName.split('.').pop() || 'ttf').toLowerCase();
-      const fontName = fileName
-        .replace(/\.[^/.]+$/, '')
-        .replace(/[_]+/g, ' ')
-        .trim();
-      const buffer = await zip.file(fontPath).async('arraybuffer');
-      await registerSessionAdpFont(fontName, ext, buffer);
+      const fontName = fileName.replace(/\.[^/.]+$/, '').replace(/[_]+/g, ' ').trim();
+      await registerSessionAdpFont(fontName, ext, await zip.file(fontPath).async('arraybuffer'));
     } catch (err) {
       console.warn('Font load failed:', fontPath, err);
     }

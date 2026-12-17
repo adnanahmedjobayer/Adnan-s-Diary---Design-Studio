@@ -28,7 +28,11 @@ function summarizeStr(s) {
 
 function buildStateSignature(bgConfig, layers, canvasSize) {
   try {
-    const bgLite = { ...bgConfig, imageSrc: summarizeStr(bgConfig?.imageSrc) };
+    const bgLite = {
+      ...bgConfig,
+      imageSrc: summarizeStr(bgConfig?.imageSrc),
+      rawImageSrc: summarizeStr(bgConfig?.rawImageSrc)
+    };
     const layersLite = (layers || []).map((l) => ({
       ...l,
       src: summarizeStr(l.src),
@@ -56,8 +60,15 @@ export async function saveAutoProject(
     if (sig === lastSavedSig) return;
 
     const cleanBg = { ...bgConfig };
+    const origBgImg = cleanBg.imageSrc;
     if (cleanBg.imageSrc) {
       cleanBg.imageSrc = await blobUrlToDataUrl(cleanBg.imageSrc);
+    }
+    if (cleanBg.rawImageSrc) {
+      cleanBg.rawImageSrc =
+        cleanBg.rawImageSrc === origBgImg
+          ? cleanBg.imageSrc
+          : await blobUrlToDataUrl(cleanBg.rawImageSrc);
     }
 
     const cleanLayers = await Promise.all(

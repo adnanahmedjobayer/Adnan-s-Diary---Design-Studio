@@ -40,6 +40,7 @@ let appInstance = null;
 let authInstance = null;
 let dbInstance = null;
 let providerInstance = null;
+let signInLock = null;
 
 let assetsMemCache = { items: [], at: 0 };
 let quotesMemCache = { items: [], at: 0 };
@@ -99,20 +100,32 @@ export function subscribeAuth(cb) {
 export async function signInWithGoogle() {
   const fb = ensureFirebase();
   if (!fb) throw new Error('Firebase config missing');
-  try {
-    const res = await signInWithPopup(fb.auth, fb.provider);
-    return res.user;
-  } catch (err) {
-    const code = err?.code || '';
-    if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment'
-    ) {
-      await signInWithRedirect(fb.auth, fb.provider);
-      return null;
+  if (signInLock) return signInLock;
+
+  signInLock = (async () => {
+    try {
+      const res = await signInWithPopup(fb.auth, fb.provider);
+      return res.user;
+    } catch (err) {
+      const code = err?.code || '';
+      if (
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        await signInWithRedirect(fb.auth, fb.provider);
+        return null;
+      }
+      if (code === 'auth/popup-closed-by-user') {
+        return null;
+      }
+      throw err;
+    } finally {
+      signInLock = null;
     }
-    throw err;
-  }
+  })();
+
+  return signInLock;
 }
 
 export async function signOutGoogle() {
@@ -182,16 +195,8 @@ export async function createCommunityAsset(payload) {
   const fb = ensureFirebase();
   if (!fb) throw new Error('Firebase config missing');
   const col = collection(fb.db, 'community_assets');
-  const baseData = {
-    ...payload,
-    likesCount: 0,
-    likedBy: [],
-    downloadsCount: 0
-  };
-  const docRef = await addDoc(col, {
-    ...baseData,
-    createdAt: serverTimestamp()
-  });
+  const baseData = { ...payload, likesCount: 0, likedBy: [], downloadsCount: 0 };
+  const docRef = await addDoc(col, { ...baseData, createdAt: serverTimestamp() });
   const localItem = { id: docRef.id, ...baseData, createdAt: { seconds: Math.floor(Date.now() / 1000) } };
   assetsMemCache = { items: [localItem, ...assetsMemCache.items], at: Date.now() };
   return localItem;
@@ -220,15 +225,10 @@ export async function toggleAssetLike(assetId, uid, currentlyLiked) {
       if (x.id !== assetId) return x;
       const prev = Array.isArray(x.likedBy) ? x.likedBy : [];
       const nextLiked = currentlyLiked ? prev.filter((u) => u !== uid) : [...prev, uid];
-      return {
-        ...x,
-        likedBy: nextLiked,
-        likesCount: Math.max(0, (x.likesCount || 0) + (currentlyLiked ? -1 : 1))
-      };
+      return { ...x, likedBy: nextLiked, likesCount: Math.max(0, (x.likesCount || 0) + (currentlyLiked ? -1 : 1)) };
     })
   };
-  const ref = doc(fb.db, 'community_assets', assetId);
-  await updateDoc(ref, {
+  await updateDoc(doc(fb.db, 'community_assets', assetId), {
     likedBy: currentlyLiked ? arrayRemove(uid) : arrayUnion(uid),
     likesCount: increment(currentlyLiked ? -1 : 1)
   });
@@ -238,19 +238,14 @@ export async function incrementAssetDownload(assetId) {
   const fb = ensureFirebase();
   if (!fb || !assetId) return;
   try {
-    await updateDoc(doc(fb.db, 'community_assets', assetId), {
-      downloadsCount: increment(1)
-    });
+    await updateDoc(doc(fb.db, 'community_assets', assetId), { downloadsCount: increment(1) });
   } catch {}
 }
 
 export async function deleteCommunityAsset(assetId) {
   const fb = ensureFirebase();
   if (!fb) return;
-  assetsMemCache = {
-    ...assetsMemCache,
-    items: assetsMemCache.items.filter((x) => x.id !== assetId)
-  };
+  assetsMemCache = { ...assetsMemCache, items: assetsMemCache.items.filter((x) => x.id !== assetId) };
   await deleteDoc(doc(fb.db, 'community_assets', assetId));
 }
 
@@ -272,15 +267,8 @@ export async function createCommunityQuote(payload) {
   const fb = ensureFirebase();
   if (!fb) throw new Error('Firebase config missing');
   const col = collection(fb.db, 'community_quotes');
-  const baseData = {
-    ...payload,
-    likesCount: 0,
-    likedBy: []
-  };
-  const docRef = await addDoc(col, {
-    ...baseData,
-    createdAt: serverTimestamp()
-  });
+  const baseData = { ...payload, likesCount: 0, likedBy: [] };
+  const docRef = await addDoc(col, { ...baseData, createdAt: serverTimestamp() });
   const localItem = { id: docRef.id, ...baseData, createdAt: { seconds: Math.floor(Date.now() / 1000) } };
   quotesMemCache = { items: [localItem, ...quotesMemCache.items], at: Date.now() };
   return localItem;
@@ -309,15 +297,10 @@ export async function toggleQuoteLike(quoteId, uid, currentlyLiked) {
       if (x.id !== quoteId) return x;
       const prev = Array.isArray(x.likedBy) ? x.likedBy : [];
       const nextLiked = currentlyLiked ? prev.filter((u) => u !== uid) : [...prev, uid];
-      return {
-        ...x,
-        likedBy: nextLiked,
-        likesCount: Math.max(0, (x.likesCount || 0) + (currentlyLiked ? -1 : 1))
-      };
+      return { ...x, likedBy: nextLiked, likesCount: Math.max(0, (x.likesCount || 0) + (currentlyLiked ? -1 : 1)) };
     })
   };
-  const ref = doc(fb.db, 'community_quotes', quoteId);
-  await updateDoc(ref, {
+  await updateDoc(doc(fb.db, 'community_quotes', quoteId), {
     likedBy: currentlyLiked ? arrayRemove(uid) : arrayUnion(uid),
     likesCount: increment(currentlyLiked ? -1 : 1)
   });
@@ -326,9 +309,6 @@ export async function toggleQuoteLike(quoteId, uid, currentlyLiked) {
 export async function deleteCommunityQuote(quoteId) {
   const fb = ensureFirebase();
   if (!fb) return;
-  quotesMemCache = {
-    ...quotesMemCache,
-    items: quotesMemCache.items.filter((x) => x.id !== quoteId)
-  };
+  quotesMemCache = { ...quotesMemCache, items: quotesMemCache.items.filter((x) => x.id !== quoteId) };
   await deleteDoc(doc(fb.db, 'community_quotes', quoteId));
 }

@@ -38,7 +38,31 @@ function offlinePwaPlugin() {
         shortcuts: [
           { name: 'New Text Quote', short_name: 'Quote', url: '/?tab=text' },
           { name: 'Shape Studio', short_name: 'Shapes', url: '/?tab=shapes' }
-        ]
+        ],
+        file_handlers: [
+          {
+            action: '/',
+            accept: {
+              'application/octet-stream': ['.adp'],
+              'application/zip': ['.adp']
+            }
+          }
+        ],
+        share_target: {
+          action: '/?share-target=1',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'title',
+            text: 'text',
+            files: [
+              {
+                name: 'media',
+                accept: ['image/*']
+              }
+            ]
+          }
+        }
       };
       fs.writeFileSync(path.join(outDir, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2));
 
@@ -85,15 +109,12 @@ function offlinePwaPlugin() {
       const queueUrls = Array.from(new Set([...codeFirst, ...mediaAssets]));
 
       const hash = crypto.createHash('md5').update(allFiles.join('|')).digest('hex').slice(0, 10);
-
-      fs.writeFileSync(
-        path.join(outDir, 'version.json'),
-        JSON.stringify({ version: hash, builtAt: Date.now() })
-      );
+      fs.writeFileSync(path.join(outDir, 'version.json'), JSON.stringify({ version: hash, builtAt: Date.now() }));
 
       const swCode = [
         "const CACHE_VERSION = '" + hash + "';",
         "const CACHE_NAME = 'adnans-offline-' + CACHE_VERSION;",
+        "const SHARED_INBOX = 'adnans-shared-inbox';",
         "const DONE_FLAG_URL = '/__offline_done_' + CACHE_VERSION + '__';",
         "const SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest'];",
         'const QUEUE_URLS = ' + JSON.stringify(queueUrls) + ';',
@@ -182,7 +203,7 @@ function offlinePwaPlugin() {
         "self.addEventListener('activate', (event) => {",
         '  event.waitUntil(',
         '    caches.keys().then((keys) =>',
-        '      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))',
+        '      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== SHARED_INBOX).map((k) => caches.delete(k)))',
         "    ).then(() => self.clients.claim()).then(() => broadcast({ type: 'SW_ACTIVATED', version: CACHE_VERSION }))",
         '  );',
         '});',
@@ -193,7 +214,7 @@ function offlinePwaPlugin() {
         '  }',
         "  if (event.data && event.data.type === 'PURGE_ALL_CACHES') {",
         '    event.waitUntil(',
-        '      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))',
+        '      caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SHARED_INBOX).map((k) => caches.delete(k))))',
         '        .then(() => runOfflineDownload(true))',
         '    );',
         '  }',
@@ -201,6 +222,25 @@ function offlinePwaPlugin() {
         '',
         "self.addEventListener('fetch', (event) => {",
         '  const req = event.request;',
+        "  if (req.method === 'POST' && req.url.includes('share-target=1')) {",
+        '    event.respondWith((async () => {',
+        '      try {',
+        '        const fd = await req.formData();',
+        "        const mediaFile = fd.get('media');",
+        "        const sharedText = fd.get('text') || fd.get('title') || '';",
+        '        const inbox = await caches.open(SHARED_INBOX);',
+        "        if (mediaFile && typeof mediaFile.arrayBuffer === 'function') {",
+        '          const buf = await mediaFile.arrayBuffer();',
+        "          await inbox.put('/__shared_image__', new Response(buf, { headers: { 'Content-Type': mediaFile.type || 'image/png' } }));",
+        '        }',
+        '        if (sharedText && String(sharedText).trim()) {',
+        "          await inbox.put('/__shared_text__', new Response(String(sharedText).trim(), { headers: { 'Content-Type': 'text/plain;charset=utf-8' } }));",
+        '        }',
+        '      } catch {}',
+        "      return Response.redirect('/?shared=1', 303);",
+        '    })());',
+        '    return;',
+        '  }',
         "  if (req.method !== 'GET' || !req.url.startsWith('http')) return;",
         "  if (req.url.includes('/_vercel/') || req.url.endsWith('/version.json') || req.url.includes('googleapis.com') || req.url.includes('firebaseio.com') || req.url.includes('script.google.com') || req.url.includes('script.googleusercontent.com') || req.url.includes('/__/auth')) return;",
         '',
@@ -242,7 +282,7 @@ function offlinePwaPlugin() {
       ].join('\n');
 
       fs.writeFileSync(path.join(outDir, 'sw.js'), swCode);
-      console.log(`SEO + Offline PWA ready (${queueUrls.length} files, hash ${hash})`);
+      console.log(`SEO + Share/File PWA ready (${queueUrls.length} files, hash ${hash})`);
     }
   };
 }

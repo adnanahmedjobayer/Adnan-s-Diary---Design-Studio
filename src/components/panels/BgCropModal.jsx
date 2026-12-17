@@ -17,27 +17,28 @@ const RATIOS = [
   { id: '4:6', label: '4:6', r: 4 / 6, w: 800, h: 1200, rw: 14, rh: 21 }
 ];
 
-function detectInitialRatio(canvasSize) {
+function detectInitialRatio(canvasSize, initialCrop) {
+  if (initialCrop) return 'free';
   if (!canvasSize || !canvasSize.width || !canvasSize.height) return 'free';
   const r = canvasSize.width / canvasSize.height;
   const hit = RATIOS.find((item) => item.r && Math.abs(item.r - r) < 0.03);
   return hit ? hit.id : 'free';
 }
 
-export default function BgCropModal({ imageSrc, canvasSize = null, onCancel, onApply }) {
+export default function BgCropModal({ imageSrc, canvasSize = null, initialCrop = null, onCancel, onApply }) {
   const stageRef = useRef(null);
   const dragRef = useRef(null);
   const initBoxKeyRef = useRef('');
 
-  const initialRatioId = useMemo(() => detectInitialRatio(canvasSize), [canvasSize]);
+  const initialRatioId = useMemo(() => detectInitialRatio(canvasSize, initialCrop), [canvasSize, initialCrop]);
   const [rawImg, setRawImg] = useState(null);
   const [stageSize, setStageSize] = useState({ w: 320, h: 380 });
-  const [rot, setRot] = useState(0);
-  const [flipH, setFlipH] = useState(false);
-  const [flipV, setFlipV] = useState(false);
+  const [rot, setRot] = useState(initialCrop?.rot || 0);
+  const [flipH, setFlipH] = useState(Boolean(initialCrop?.flipH));
+  const [flipV, setFlipV] = useState(Boolean(initialCrop?.flipV));
   const [ratioId, setRatioId] = useState(initialRatioId);
   const [locked, setLocked] = useState(initialRatioId !== 'free');
-  const [circleMode, setCircleMode] = useState(false);
+  const [circleMode, setCircleMode] = useState(Boolean(initialCrop?.circleMode));
   const [showZoom, setShowZoom] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [box, setBox] = useState({ x: 20, y: 20, w: 200, h: 200 });
@@ -97,12 +98,23 @@ export default function BgCropModal({ imageSrc, canvasSize = null, onCancel, onA
     if (!rawImg) return;
     const key = `${imageSrc}::${rot}`;
     if (initBoxKeyRef.current === key) return;
+    const isVeryFirst = initBoxKeyRef.current === '';
     initBoxKeyRef.current = key;
-    const item = RATIOS.find((x) => x.id === ratioId);
     const baseW = Math.max(80, Math.round(srcW * fitScale * zoom));
     const baseH = Math.max(80, Math.round(srcH * fitScale * zoom));
+
+    if (isVeryFirst && initialCrop && Number.isFinite(initialCrop.wPct) && Number.isFinite(initialCrop.hPct)) {
+      const w = Math.max(36, Math.min(baseW, Math.round(initialCrop.wPct * baseW)));
+      const h = Math.max(36, Math.min(baseH, Math.round(initialCrop.hPct * baseH)));
+      const x = Math.max(0, Math.min(baseW - w, Math.round((initialCrop.xPct || 0) * baseW)));
+      const y = Math.max(0, Math.min(baseH - h, Math.round((initialCrop.yPct || 0) * baseH)));
+      setBox({ x, y, w, h });
+      return;
+    }
+
+    const item = RATIOS.find((x) => x.id === ratioId);
     setBox(fitBoxToRatio(item?.r || null, baseW, baseH));
-  }, [rawImg, imageSrc, rot, ratioId, srcW, srcH, fitScale, zoom]);
+  }, [rawImg, imageSrc, rot, ratioId, srcW, srcH, fitScale, zoom, initialCrop]);
 
   useEffect(() => {
     if (!rawImg) return;
@@ -223,7 +235,17 @@ export default function BgCropModal({ imageSrc, canvasSize = null, onCancel, onA
 
     const picked = RATIOS.find((x) => x.id === ratioId);
     const nextSize = picked && picked.w && picked.h ? { width: picked.w, height: picked.h } : null;
-    onApply(out.toDataURL('image/png'), nextSize);
+    const cropMeta = {
+      xPct: Number(Math.max(0, Math.min(1, sx / srcW)).toFixed(4)),
+      yPct: Number(Math.max(0, Math.min(1, sy / srcH)).toFixed(4)),
+      wPct: Number(Math.max(0.02, Math.min(1, sw / srcW)).toFixed(4)),
+      hPct: Number(Math.max(0.02, Math.min(1, sh / srcH)).toFixed(4)),
+      rot,
+      flipH,
+      flipV,
+      circleMode
+    };
+    onApply(out.toDataURL('image/png'), nextSize, cropMeta);
   };
 
   const handles = [

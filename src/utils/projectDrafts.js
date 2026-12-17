@@ -54,8 +54,15 @@ export async function saveProjectDraft({
   canvasSize = { width: 1080, height: 1080 }
 }) {
   const cleanBg = { ...bgConfig };
+  const origBgImg = cleanBg.imageSrc;
   if (cleanBg.imageSrc) {
     cleanBg.imageSrc = await blobUrlToDataUrl(cleanBg.imageSrc);
+  }
+  if (cleanBg.rawImageSrc) {
+    cleanBg.rawImageSrc =
+      cleanBg.rawImageSrc === origBgImg
+        ? cleanBg.imageSrc
+        : await blobUrlToDataUrl(cleanBg.rawImageSrc);
   }
 
   const cleanLayers = await Promise.all(

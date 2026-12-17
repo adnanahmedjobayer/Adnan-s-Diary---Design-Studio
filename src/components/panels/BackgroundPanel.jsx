@@ -73,12 +73,16 @@ export default function BackgroundPanel({
     try {
       const saved = await saveUserImageAsset('backgrounds', file);
       setUserBgs((prev) => [saved, ...prev]);
+      const bgUrl = dataUrlToBlobUrl(saved.imageSrc);
       setBgConfig({
         ...bgConfig,
         id: saved.id,
+        libId: null,
         transparent: false,
         useImage: true,
-        imageSrc: dataUrlToBlobUrl(saved.imageSrc),
+        imageSrc: bgUrl,
+        rawImageSrc: bgUrl,
+        bgCrop: null,
         imageOpacity: 0.85
       });
     } catch {
@@ -98,7 +102,7 @@ export default function BackgroundPanel({
       return;
     }
     if (id === 'crop') {
-      if (!bgConfig.useImage || !bgConfig.imageSrc) {
+      if (!bgConfig.useImage || (!bgConfig.imageSrc && !bgConfig.rawImageSrc)) {
         showToast('Set a background image first to crop', 'error');
         return;
       }
@@ -124,11 +128,8 @@ export default function BackgroundPanel({
       await deleteUserAsset('backgrounds', item.id);
       setUserBgs((prev) => prev.filter((x) => x.id !== item.id));
     };
-    if (onRequestDelete) {
-      onRequestDelete(`Delete "${item.name}"?`, doDelete);
-    } else {
-      doDelete();
-    }
+    if (onRequestDelete) onRequestDelete(`Delete "${item.name}"?`, doDelete);
+    else doDelete();
   };
 
   const resetBgEffects = () => {
@@ -143,19 +144,11 @@ export default function BackgroundPanel({
   };
 
   const updatePattern = (patchObj) => {
-    setBgConfig({
-      ...bgConfig,
-      transparent: false,
-      pattern: { ...DEFAULT_PATTERN, ...pat, ...patchObj }
-    });
+    setBgConfig({ ...bgConfig, transparent: false, pattern: { ...DEFAULT_PATTERN, ...pat, ...patchObj } });
   };
 
   const updateMood = (patchObj) => {
-    setBgConfig({
-      ...bgConfig,
-      transparent: false,
-      moodFilter: { ...DEFAULT_MOOD_FILTER, ...mood, ...patchObj }
-    });
+    setBgConfig({ ...bgConfig, transparent: false, moodFilter: { ...DEFAULT_MOOD_FILTER, ...mood, ...patchObj } });
   };
 
   const isBgGrad =
@@ -200,20 +193,12 @@ export default function BackgroundPanel({
                 </button>
               )}
               {activeTool === 'patterns' && pat.id !== 'none' && (
-                <button
-                  className="px-back-btn"
-                  onClick={() => setBgConfig({ ...bgConfig, pattern: { ...DEFAULT_PATTERN } })}
-                  title="Off"
-                >
+                <button className="px-back-btn" onClick={() => setBgConfig({ ...bgConfig, pattern: { ...DEFAULT_PATTERN } })} title="Off">
                   <RotateCcw size={12} /> Off
                 </button>
               )}
               {activeTool === 'filters' && mood.id !== 'none' && (
-                <button
-                  className="px-back-btn"
-                  onClick={() => setBgConfig({ ...bgConfig, moodFilter: { ...DEFAULT_MOOD_FILTER } })}
-                  title="Off"
-                >
+                <button className="px-back-btn" onClick={() => setBgConfig({ ...bgConfig, moodFilter: { ...DEFAULT_MOOD_FILTER } })} title="Off">
                   <RotateCcw size={12} /> Off
                 </button>
               )}
@@ -235,6 +220,9 @@ export default function BackgroundPanel({
                     ...bgConfig,
                     transparent: false,
                     useImage: false,
+                    libId: null,
+                    rawImageSrc: null,
+                    bgCrop: null,
                     gradient: hex,
                     overlayGradient: 'none'
                   })
@@ -244,6 +232,9 @@ export default function BackgroundPanel({
                     ...bgConfig,
                     transparent: false,
                     useImage: false,
+                    libId: null,
+                    rawImageSrc: null,
+                    bgCrop: null,
                     gradient: g.css,
                     overlayGradient: 'none'
                   })
@@ -257,28 +248,12 @@ export default function BackgroundPanel({
               <div className="scroll-row" style={{ marginBottom: 6 }}>
                 {PATTERN_LIST.map((item) => {
                   const selected = (pat.id || 'none') === item.id;
-                  const thumbCss =
-                    item.id === 'none'
-                      ? null
-                      : getPatternCssStyle({
-                          id: item.id,
-                          color: '#cbd5e1',
-                          opacity: 55,
-                          size: 14,
-                          thickness: 1
-                        });
+                  const thumbCss = item.id === 'none' ? null : getPatternCssStyle({ id: item.id, color: '#cbd5e1', opacity: 55, size: 14, thickness: 1 });
                   return (
                     <div
                       key={item.id}
                       className="theme-card"
-                      style={{
-                        minWidth: 64,
-                        width: 64,
-                        height: 52,
-                        backgroundColor: '#1e293b',
-                        borderColor: selected ? '#38bdf8' : 'rgba(255,255,255,0.16)',
-                        ...(thumbCss || {})
-                      }}
+                      style={{ minWidth: 64, width: 64, height: 52, backgroundColor: '#1e293b', borderColor: selected ? '#38bdf8' : 'rgba(255,255,255,0.16)', ...(thumbCss || {}) }}
                       onClick={() => updatePattern({ id: item.id })}
                     >
                       <span style={{ fontSize: 9 }}>{item.label}</span>
@@ -289,37 +264,11 @@ export default function BackgroundPanel({
 
               {pat.id && pat.id !== 'none' && (
                 <>
-                  <ColorPickerStrip
-                    allowGradient={false}
-                    solidValue={pat.color || '#94a3b8'}
-                    onSelectSolid={(hex) => updatePattern({ color: hex })}
-                  />
-                  <StepperSlider
-                    label="Size"
-                    value={pat.size ?? 24}
-                    min={12}
-                    max={60}
-                    unit="px"
-                    onChange={(v) => updatePattern({ size: v })}
-                  />
-                  <StepperSlider
-                    label="Opacity"
-                    value={pat.opacity ?? 28}
-                    min={5}
-                    max={85}
-                    unit="%"
-                    onChange={(v) => updatePattern({ opacity: v })}
-                  />
+                  <ColorPickerStrip allowGradient={false} solidValue={pat.color || '#94a3b8'} onSelectSolid={(hex) => updatePattern({ color: hex })} />
+                  <StepperSlider label="Size" value={pat.size ?? 24} min={12} max={60} unit="px" onChange={(v) => updatePattern({ size: v })} />
+                  <StepperSlider label="Opacity" value={pat.opacity ?? 28} min={5} max={85} unit="%" onChange={(v) => updatePattern({ opacity: v })} />
                   {pat.id !== 'checker' && pat.id !== 'grain' && (
-                    <StepperSlider
-                      label="Width"
-                      value={pat.thickness ?? 1}
-                      min={1}
-                      max={4}
-                      step={0.5}
-                      unit="px"
-                      onChange={(v) => updatePattern({ thickness: v })}
-                    />
+                    <StepperSlider label="Width" value={pat.thickness ?? 1} min={1} max={4} step={0.5} unit="px" onChange={(v) => updatePattern({ thickness: v })} />
                   )}
                 </>
               )}
@@ -335,13 +284,7 @@ export default function BackgroundPanel({
                     <div
                       key={m.id}
                       className="theme-card"
-                      style={{
-                        minWidth: 68,
-                        width: 68,
-                        height: 54,
-                        background: m.previewBg,
-                        borderColor: selected ? '#38bdf8' : 'rgba(255,255,255,0.16)'
-                      }}
+                      style={{ minWidth: 68, width: 68, height: 54, background: m.previewBg, borderColor: selected ? '#38bdf8' : 'rgba(255,255,255,0.16)' }}
                       onClick={() => updateMood({ id: m.id })}
                     >
                       <span style={{ fontSize: 9 }}>{m.label}</span>
@@ -349,16 +292,8 @@ export default function BackgroundPanel({
                   );
                 })}
               </div>
-
               {mood.id && mood.id !== 'none' && (
-                <StepperSlider
-                  label="Amount"
-                  value={mood.intensity ?? 80}
-                  min={10}
-                  max={100}
-                  unit="%"
-                  onChange={(v) => updateMood({ intensity: v })}
-                />
+                <StepperSlider label="Amount" value={mood.intensity ?? 80} min={10} max={100} unit="%" onChange={(v) => updateMood({ intensity: v })} />
               )}
             </div>
           )}
@@ -390,66 +325,28 @@ export default function BackgroundPanel({
           {activeTool === 'effects' && (
             <div className="px-editor-body">
               {bgConfig.transparent ? (
-                <div style={{ fontSize: 11, color: '#94a3b8', padding: '10px 2px' }}>
-                  Effects are disabled on transparent background.
-                </div>
+                <div style={{ fontSize: 11, color: '#94a3b8', padding: '10px 2px' }}>Effects are disabled on transparent background.</div>
               ) : (
                 <>
                   <div className="px-mini-grid" style={{ marginBottom: 6 }}>
                     <span style={{ fontSize: 11, color: '#94a3b8' }}>Vignette:</span>
                     {VIGNETTE_PRESETS.map((v) => {
-                      const isCur =
-                        v.value === 'none'
-                          ? bgConfig.overlayGradient === 'none'
-                          : bgConfig.overlayGradient === v.value ||
-                            (v.id === 'med' && bgConfig.overlayGradient !== 'none' && !VIGNETTE_PRESETS.some((p) => p.value === bgConfig.overlayGradient));
+                      const isCur = v.value === 'none'
+                        ? bgConfig.overlayGradient === 'none'
+                        : bgConfig.overlayGradient === v.value || (v.id === 'med' && bgConfig.overlayGradient !== 'none' && !VIGNETTE_PRESETS.some((p) => p.value === bgConfig.overlayGradient));
                       return (
-                        <button
-                          key={v.id}
-                          className={`px-toggle-pill ${isCur ? 'on' : ''}`}
-                          onClick={() => setBgConfig({ ...bgConfig, overlayGradient: v.value })}
-                        >
+                        <button key={v.id} className={`px-toggle-pill ${isCur ? 'on' : ''}`} onClick={() => setBgConfig({ ...bgConfig, overlayGradient: v.value })}>
                           {v.label}
                         </button>
                       );
                     })}
                   </div>
-
-                  <StepperSlider
-                    label="Brightness"
-                    value={bgConfig.brightness ?? 100}
-                    min={30}
-                    max={150}
-                    unit="%"
-                    onChange={(v) => setBgConfig({ ...bgConfig, brightness: v })}
-                  />
-                  <StepperSlider
-                    label="Contrast"
-                    value={bgConfig.contrast ?? 100}
-                    min={50}
-                    max={180}
-                    unit="%"
-                    onChange={(v) => setBgConfig({ ...bgConfig, contrast: v })}
-                  />
-
+                  <StepperSlider label="Brightness" value={bgConfig.brightness ?? 100} min={30} max={150} unit="%" onChange={(v) => setBgConfig({ ...bgConfig, brightness: v })} />
+                  <StepperSlider label="Contrast" value={bgConfig.contrast ?? 100} min={50} max={180} unit="%" onChange={(v) => setBgConfig({ ...bgConfig, contrast: v })} />
                   {bgConfig.useImage && (
                     <>
-                      <StepperSlider
-                        label="Blur"
-                        value={bgConfig.blur ?? 0}
-                        min={0}
-                        max={20}
-                        unit="px"
-                        onChange={(v) => setBgConfig({ ...bgConfig, blur: v })}
-                      />
-                      <StepperSlider
-                        label="Opacity"
-                        value={Math.round((bgConfig.imageOpacity ?? 0.65) * 100)}
-                        min={10}
-                        max={100}
-                        unit="%"
-                        onChange={(v) => setBgConfig({ ...bgConfig, imageOpacity: v / 100 })}
-                      />
+                      <StepperSlider label="Blur" value={bgConfig.blur ?? 0} min={0} max={20} unit="px" onChange={(v) => setBgConfig({ ...bgConfig, blur: v })} />
+                      <StepperSlider label="Opacity" value={Math.round((bgConfig.imageOpacity ?? 0.65) * 100)} min={10} max={100} unit="%" onChange={(v) => setBgConfig({ ...bgConfig, imageOpacity: v / 100 })} />
                     </>
                   )}
                 </>
@@ -475,15 +372,22 @@ export default function BackgroundPanel({
                       key={b.id}
                       className="theme-card"
                       style={{ width: 54, height: 54, minWidth: 54, background: b.gradient }}
-                      onClick={() => setBgConfig({ ...bgConfig, ...b, transparent: false })}
+                      onClick={() =>
+                        setBgConfig({
+                          ...bgConfig,
+                          ...b,
+                          libId: b.id,
+                          rawImageSrc: b.imageSrc,
+                          bgCrop: null,
+                          transparent: false
+                        })
+                      }
                     >
                       <img src={b.imageSrc} alt={b.name} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.85 }} />
                       <span style={{ fontSize: 9 }}>{b.name}</span>
                     </div>
                   ))}
-                  {libBgs.length === 0 && (
-                    <span style={{ fontSize: 11, color: '#64748b' }}>No default backgrounds found.</span>
-                  )}
+                  {libBgs.length === 0 && <span style={{ fontSize: 11, color: '#64748b' }}>No default backgrounds found.</span>}
                 </div>
               ) : (
                 <div className="scroll-row">
@@ -494,7 +398,19 @@ export default function BackgroundPanel({
                         key={b.id}
                         className="theme-card"
                         style={{ width: 54, height: 54, minWidth: 54, background: '#1e293b', overflow: 'visible' }}
-                        onClick={() => setBgConfig({ ...bgConfig, id: b.id, transparent: false, useImage: true, imageSrc: bgUrl, imageOpacity: 0.85 })}
+                        onClick={() =>
+                          setBgConfig({
+                            ...bgConfig,
+                            id: b.id,
+                            libId: null,
+                            transparent: false,
+                            useImage: true,
+                            imageSrc: bgUrl,
+                            rawImageSrc: bgUrl,
+                            bgCrop: null,
+                            imageOpacity: 0.85
+                          })
+                        }
                       >
                         <img src={bgUrl} alt={b.name} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', borderRadius: 10 }} />
                         <button className="asset-del-btn" onClick={(e) => handleDeleteUserBg(e, b)} title="Delete"><X size={10} /></button>
@@ -502,9 +418,7 @@ export default function BackgroundPanel({
                       </div>
                     );
                   })}
-                  {userBgs.length === 0 && (
-                    <span style={{ fontSize: 11, color: '#64748b' }}>Upload from Gallery to save here.</span>
-                  )}
+                  {userBgs.length === 0 && <span style={{ fontSize: 11, color: '#64748b' }}>Upload from Gallery to save here.</span>}
                 </div>
               )}
             </div>
