@@ -236,7 +236,7 @@ export function getColorHarmonies(h, s, v) {
 }
 
 export const DEFAULT_SOLIDS = [
-  '#f8fafc', '#cbd5e1', '#94a3b8', '#1e293b', '#0f172a',
+  '#f8fafc', '#FFBF00', '#cbd5e1', '#94a3b8', '#1e293b', '#0f172a',
   '#fda4af', '#f43f5e', '#fde047', '#f59e0b', '#38bdf8',
   '#3b82f6', '#c4b5fd', '#86efac', '#fdba74'
 ];
