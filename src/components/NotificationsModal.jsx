@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Bell, Check, Download, LogIn, RefreshCw, Send, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Bell, Check, Download, LogIn, RefreshCw, Send, Sparkles, Trash2, WifiOff, X } from 'lucide-react';
 import { isOwnerUser, signInWithGoogle } from '../online/firebaseClient';
 import {
   forceCleanCacheAndUpdate,
@@ -25,10 +25,32 @@ export default function NotificationsModal({
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [perm, setPerm] = useState(() => getNotifPermission());
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  );
+
+  useEffect(() => {
+    const syncNet = () => setIsOnline(navigator.onLine !== false);
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+    };
+  }, []);
 
   if (!open) return null;
 
   const isOwner = isOwnerUser(user);
+
+  const requireInternet = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsOnline(false);
+      showToast('অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন', 'info');
+      return false;
+    }
+    return true;
+  };
 
   const handleEnableAlerts = async () => {
     const next = await requestBrowserNotifPermission();
@@ -38,6 +60,7 @@ export default function NotificationsModal({
   };
 
   const handleSend = async () => {
+    if (!requireInternet()) return;
     if (!title.trim() || !message.trim()) {
       showToast('Enter title and update details', 'error');
       return;
@@ -72,7 +95,14 @@ export default function NotificationsModal({
             <Bell size={16} color="#38bdf8" /> Updates &amp; Notices
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button type="button" className="layer-close-btn" onClick={onRefresh} title="Refresh">
+            <button
+              type="button"
+              className="layer-close-btn"
+              onClick={() => {
+                if (requireInternet()) onRefresh?.();
+              }}
+              title="Refresh"
+            >
               <RefreshCw size={13} />
             </button>
             <button type="button" className="layer-close-btn" onClick={onClose}>
@@ -80,6 +110,27 @@ export default function NotificationsModal({
             </button>
           </div>
         </div>
+
+        {!isOnline && (
+          <div
+            style={{
+              background: 'rgba(244, 63, 94, 0.14)',
+              border: '1px solid rgba(251, 113, 133, 0.45)',
+              color: '#fecdd3',
+              borderRadius: 10,
+              padding: '8px 10px',
+              fontSize: 11,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+              marginBottom: 10
+            }}
+          >
+            <WifiOff size={14} color="#fb7185" style={{ flexShrink: 0 }} />
+            <span>নতুন আপডেট ও নোটিশ দেখতে Wi-Fi বা মোবাইল ডাটা চালু করুন।</span>
+          </div>
+        )}
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
           {perm !== 'unsupported' && (
@@ -97,7 +148,10 @@ export default function NotificationsModal({
               type="button"
               className="chip-btn"
               style={{ padding: '4px 10px', fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              onClick={() => signInWithGoogle().catch(() => showToast('Sign in failed', 'error'))}
+              onClick={() => {
+                if (!requireInternet()) return;
+                signInWithGoogle().catch(() => showToast('Sign in failed', 'error'));
+              }}
             >
               <LogIn size={12} /> Sign In
             </button>
@@ -125,7 +179,9 @@ export default function NotificationsModal({
               type="button"
               className="btn-primary"
               style={{ background: '#0284c7', padding: '6px 10px', fontSize: 11, whiteSpace: 'nowrap' }}
-              onClick={forceCleanCacheAndUpdate}
+              onClick={() => {
+                if (requireInternet()) forceCleanCacheAndUpdate();
+              }}
             >
               <Download size={12} style={{ display: 'inline', marginRight: 4 }} /> Update Now
             </button>
@@ -206,7 +262,7 @@ export default function NotificationsModal({
 
           {!loading && notifications.length === 0 && (
             <div style={{ textAlign: 'center', padding: 24, fontSize: 12, color: '#64748b' }}>
-              No updates or notices yet.
+              {!isOnline ? 'Wi-Fi বা মোবাইল ডাটা চালু করে Refresh করুন।' : 'No updates or notices yet.'}
             </div>
           )}
 
@@ -239,7 +295,9 @@ export default function NotificationsModal({
                     type="button"
                     className="layer-close-btn"
                     style={{ width: 22, height: 22, color: '#fda4af' }}
-                    onClick={() => onDeleteNotification?.(n.id)}
+                    onClick={() => {
+                      if (requireInternet()) onDeleteNotification?.(n.id);
+                    }}
                     title="Delete"
                   >
                     <Trash2 size={11} />
@@ -257,7 +315,9 @@ export default function NotificationsModal({
                     type="button"
                     className="chip-btn active"
                     style={{ padding: '4px 10px', fontSize: 10.5, borderColor: '#38bdf8', background: 'rgba(2,132,199,0.28)' }}
-                    onClick={forceCleanCacheAndUpdate}
+                    onClick={() => {
+                      if (requireInternet()) forceCleanCacheAndUpdate();
+                    }}
                   >
                     <RefreshCw size={11} style={{ display: 'inline', marginRight: 4 }} /> Update &amp; Clear Cache
                   </button>

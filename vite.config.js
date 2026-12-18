@@ -103,8 +103,12 @@ function offlinePwaPlugin() {
       };
 
       const allFiles = Array.from(new Set(['/', ...walk(outDir)]));
-      const isOnlineOnly = (u) => /vendor-firebase/i.test(u);
-      const codeFirst = allFiles.filter((u) => !isOnlineOnly(u) && /\.(html|js|css|webmanifest)$/i.test(u) || u === '/');
+      const isOnlineOnly = (u) =>
+        /vendor-firebase|CommunityModal|QuotesModal|NotificationsModal|firebaseClient|driveStorage|OnlineStudio/i.test(u);
+
+      const codeFirst = allFiles.filter(
+        (u) => !isOnlineOnly(u) && (/\.(html|js|css|webmanifest)$/i.test(u) || u === '/')
+      );
       const mediaAssets = allFiles.filter((u) => !codeFirst.includes(u) && !isOnlineOnly(u));
       const queueUrls = Array.from(new Set([...codeFirst, ...mediaAssets]));
 
@@ -136,20 +140,21 @@ function offlinePwaPlugin() {
         "  return 'App Modules';",
         '}',
         '',
-        'async function cacheUrl(cache, u) {',
+        'async function cacheUrl(cache, u, forceFresh = false) {',
+        '  const encoded = encodeURI(u);',
+        '  let existing = null;',
         '  try {',
-        '    const encoded = encodeURI(u);',
-        '    const existing = await cache.match(encoded);',
-        '    if (existing) return true;',
+        '    existing = await cache.match(encoded);',
+        '    if (existing && !forceFresh) return true;',
         "    const res = await fetch(encoded, { cache: 'no-cache' });",
         '    if (res && res.ok) {',
         '      await cache.put(encoded, res.clone());',
         "      if (u === '/index.html') await cache.put('/', res.clone());",
         '      return true;',
         '    }',
-        '    return false;',
+        '    return Boolean(existing);',
         '  } catch {',
-        '    return false;',
+        '    return Boolean(existing);',
         '  }',
         '}',
         '',
@@ -179,7 +184,7 @@ function offlinePwaPlugin() {
         '    for (let i = 0; i < QUEUE_URLS.length; i += 2) {',
         '      const chunk = QUEUE_URLS.slice(i, i + 2);',
         '      const label = getLabel(chunk[0]);',
-        '      const res = await Promise.all(chunk.map((u) => cacheUrl(cache, u)));',
+        '      const res = await Promise.all(chunk.map((u) => cacheUrl(cache, u, forceFresh)));',
         '      if (res.some((ok) => !ok)) allOk = false;',
         '      done = Math.min(total, done + chunk.length);',
         '      const percent = Math.round((done / total) * 100);',
@@ -250,7 +255,10 @@ function offlinePwaPlugin() {
         "        const cached = (await cache.match('/index.html')) || (await cache.match('/'));",
         '        const netPromise = fetch(req)',
         '          .then((res) => {',
-        "            if (res && res.ok) cache.put('/index.html', res.clone());",
+        "            if (res && res.ok) {",
+        "              cache.put('/index.html', res.clone());",
+        "              cache.put('/', res.clone());",
+        '            }',
         '            return res;',
         '          })',
         '          .catch(() => null);',
@@ -270,8 +278,11 @@ function offlinePwaPlugin() {
         '      return fetch(req)',
         '        .then((res) => {',
         "          if (res && (res.status === 200 || res.type === 'opaque')) {",
-        '            const copy = res.clone();',
-        '            caches.open(CACHE_NAME).then((c) => c.put(req, copy));',
+        '            const urlPath = new URL(req.url).pathname;',
+        '            if (!/vendor-firebase|CommunityModal|QuotesModal|NotificationsModal|firebaseClient|driveStorage|OnlineStudio/i.test(urlPath)) {',
+        '              const copy = res.clone();',
+        '              caches.open(CACHE_NAME).then((c) => c.put(req, copy));',
+        '            }',
         '          }',
         '          return res;',
         '        })',

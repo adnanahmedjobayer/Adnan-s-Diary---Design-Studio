@@ -22,22 +22,62 @@ export function base64ToBlob(base64, mimeType = 'application/octet-stream') {
   return new Blob([bytes], { type: mimeType });
 }
 
-export async function uploadFileToDrive(fileOrBlob, fileName, mimeType = 'application/octet-stream') {
+async function postDriveAction(payload, timeoutMs = 30000) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন');
+  }
   if (!isDriveReady()) {
     throw new Error('Google Drive Script URL missing');
   }
+
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+
+  try {
+    const res = await fetch(DRIVE_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      signal: ctrl?.signal
+    });
+
+    if (!res.ok) {
+      throw new Error(`Google Drive সার্ভার এরর (${res.status})`);
+    }
+
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      throw new Error('Google Drive থেকে সঠিক উত্তর পাওয়া যায়নি');
+    }
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('সংযোগে বেশি সময় লাগছে, ইন্টারনেট সংযোগ পরীক্ষা করুন');
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Wi-Fi বা মোবাইল ডাটা চালু করুন');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function uploadFileToDrive(fileOrBlob, fileName, mimeType = 'application/octet-stream') {
   const base64 = await blobToBase64(fileOrBlob);
-  const res = await fetch(DRIVE_SCRIPT_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
+  const data = await postDriveAction(
+    {
       action: 'upload',
       fileName,
       mimeType,
       base64
-    })
-  });
-  const data = await res.json();
+    },
+    45000
+  );
+
   if (!data?.ok || !data?.fileId) {
     throw new Error(data?.error || 'Drive upload failed');
   }
@@ -48,18 +88,14 @@ export async function uploadFileToDrive(fileOrBlob, fileName, mimeType = 'applic
 }
 
 export async function fetchFileFromDrive(fileId) {
-  if (!isDriveReady()) {
-    throw new Error('Google Drive Script URL missing');
-  }
-  const res = await fetch(DRIVE_SCRIPT_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({
+  const data = await postDriveAction(
+    {
       action: 'fetch',
       fileId
-    })
-  });
-  const data = await res.json();
+    },
+    30000
+  );
+
   if (!data?.ok || !data?.base64) {
     throw new Error(data?.error || 'Drive download failed');
   }

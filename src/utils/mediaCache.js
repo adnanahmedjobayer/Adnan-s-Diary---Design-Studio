@@ -1,10 +1,24 @@
 const TOAST_EVENT = 'adnans-toast';
 const dataToBlobMap = new Map();
 const blobToDataMap = new Map();
+const trackedBlobUrls = new Set();
+
+export function trackBlobUrl(url) {
+  if (typeof url === 'string' && url.startsWith('blob:')) {
+    trackedBlobUrls.add(url);
+  }
+  return url;
+}
 
 export function dataUrlToBlobUrl(src) {
-  if (!src || typeof src !== 'string' || !src.startsWith('data:')) return src;
+  if (!src || typeof src !== 'string') return src;
+  if (src.startsWith('blob:')) {
+    trackedBlobUrls.add(src);
+    return src;
+  }
+  if (!src.startsWith('data:')) return src;
   if (dataToBlobMap.has(src)) return dataToBlobMap.get(src);
+
   try {
     const commaIdx = src.indexOf(',');
     if (commaIdx === -1) return src;
@@ -31,6 +45,7 @@ export function dataUrlToBlobUrl(src) {
     }
     dataToBlobMap.set(src, blobUrl);
     blobToDataMap.set(blobUrl, src);
+    trackedBlobUrls.add(blobUrl);
     return blobUrl;
   } catch {
     return src;
@@ -58,6 +73,22 @@ export async function blobUrlToDataUrl(src) {
     return dataUrl;
   } catch {
     return src;
+  }
+}
+
+export function revokeUnusedBlobUrls(activeUrls) {
+  if (!activeUrls || typeof URL?.revokeObjectURL !== 'function') return;
+  for (const url of Array.from(trackedBlobUrls)) {
+    if (activeUrls.has(url)) continue;
+    const dataKey = blobToDataMap.get(url);
+    if (dataKey && dataToBlobMap.get(dataKey) === url) {
+      dataToBlobMap.delete(dataKey);
+    }
+    blobToDataMap.delete(url);
+    trackedBlobUrls.delete(url);
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
   }
 }
 

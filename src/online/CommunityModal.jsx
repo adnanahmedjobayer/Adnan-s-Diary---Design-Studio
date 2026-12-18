@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Check, Download, Edit3, FileArchive, Heart, Image as ImageIcon,
-  LogIn, LogOut, Plus, RefreshCw, Share2, Trash2, Type, User
+  LogIn, LogOut, Plus, RefreshCw, Share2, Trash2, Type, User, WifiOff
 } from 'lucide-react';
 import { isDriveReady, isFirebaseReady } from './firebaseConfig';
 import {
@@ -87,6 +87,9 @@ export default function CommunityModal({
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  );
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [upCat, setUpCat] = useState('sticker');
@@ -105,6 +108,16 @@ export default function CommunityModal({
   const isAdmin = isOwnerUser(user);
 
   useEffect(() => {
+    const syncNet = () => setIsOnline(navigator.onLine !== false);
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+    };
+  }, []);
+
+  useEffect(() => {
     const closeMenu = (e) => {
       if (profileWrapRef.current && !profileWrapRef.current.contains(e.target)) {
         setMenuOpen(false);
@@ -114,8 +127,17 @@ export default function CommunityModal({
     return () => document.removeEventListener('pointerdown', closeMenu);
   }, []);
 
+  const requireInternet = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsOnline(false);
+      showToast('অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন', 'info');
+      return false;
+    }
+    return true;
+  };
+
   const loadList = async (force = false) => {
-    if (!configured) return;
+    if (!configured || !requireInternet()) return;
     if (!allItems.length) setLoading(true);
     try {
       const list = await fetchCommunityAssets(force);
@@ -128,7 +150,7 @@ export default function CommunityModal({
   };
 
   useEffect(() => {
-    if (open && configured) {
+    if (open && configured && navigator.onLine !== false) {
       loadList(false);
     }
     if (!open) {
@@ -149,6 +171,7 @@ export default function CommunityModal({
 
   const handleAuthClick = async () => {
     setMenuOpen(false);
+    if (!requireInternet()) return;
     if (!configured) {
       showToast('Add Firebase config first', 'error');
       return;
@@ -170,6 +193,7 @@ export default function CommunityModal({
 
   const handlePlusClick = () => {
     setMenuOpen(false);
+    if (!requireInternet()) return;
     if (!user) {
       showToast('Sign in to upload', 'info');
       setMenuOpen(true);
@@ -179,6 +203,7 @@ export default function CommunityModal({
   };
 
   const handleSubmitUpload = async () => {
+    if (!requireInternet()) return;
     if (!user) {
       showToast('Sign in to upload', 'info');
       return;
@@ -284,7 +309,7 @@ export default function CommunityModal({
   };
 
   const handleSaveEdit = async () => {
-    if (!editingAsset) return;
+    if (!editingAsset || !requireInternet()) return;
     const cleanTitle = editTitle.trim();
     if (!cleanTitle) {
       showToast('Title cannot be empty', 'error');
@@ -309,6 +334,7 @@ export default function CommunityModal({
   };
 
   const handleLike = async (item) => {
+    if (!requireInternet()) return;
     if (!user) {
       showToast('Sign in to like', 'info');
       return;
@@ -351,11 +377,12 @@ export default function CommunityModal({
 
   const handleDownload = async (item) => {
     if (busyId) return;
+    if (item.category !== 'shape' && !requireInternet()) return;
     setBusyId(item.id);
     try {
       if (item.category === 'shape') {
         await onImportCommunityAsset?.({ category: 'shape', item });
-        incrementAssetDownload(item.id);
+        if (navigator.onLine !== false) incrementAssetDownload(item.id);
         return;
       }
 
@@ -365,8 +392,8 @@ export default function CommunityModal({
       const fullName = `${safeTitle}.${ext}`;
       const file = new File([fetched.blob], fullName, { type: fetched.mimeType });
 
-      triggerFileSave(fetched.blob, fullName);
       await onImportCommunityAsset?.({ category: item.category, item, file, blob: fetched.blob });
+      triggerFileSave(fetched.blob, fullName);
       incrementAssetDownload(item.id);
     } catch (err) {
       showToast(err?.message || 'Download failed', 'error');
@@ -376,6 +403,7 @@ export default function CommunityModal({
   };
 
   const handleDelete = async (item) => {
+    if (!requireInternet()) return;
     try {
       await deleteCommunityAsset(item.id);
       setAllItems((prev) => prev.filter((x) => x.id !== item.id));
@@ -507,6 +535,28 @@ export default function CommunityModal({
       </div>
 
       <div className="onl-body">
+        {!isOnline && (
+          <div
+            style={{
+              background: 'rgba(244, 63, 94, 0.14)',
+              border: '1px solid rgba(251, 113, 133, 0.45)',
+              color: '#fecdd3',
+              borderRadius: 12,
+              padding: '9px 11px',
+              fontSize: 11.5,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              maxWidth: 460,
+              margin: '0 auto 12px'
+            }}
+          >
+            <WifiOff size={15} color="#fb7185" style={{ flexShrink: 0 }} />
+            <span>ইন্টারনেট সংযোগ নেই — অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন।</span>
+          </div>
+        )}
+
         {!configured && (
           <div className="onl-empty">
             Firebase and Google Drive URL are not configured yet in src/online/firebaseConfig.js.
@@ -623,7 +673,9 @@ export default function CommunityModal({
         )}
 
         {configured && !loading && filteredItems.length === 0 && (
-          <div className="onl-empty">No items in this category yet.</div>
+          <div className="onl-empty">
+            {!isOnline ? 'Wi-Fi বা মোবাইল ডাটা চালু করে Refresh করুন।' : 'No items in this category yet.'}
+          </div>
         )}
 
         {configured && filteredItems.length > 0 && (

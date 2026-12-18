@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import './App.css';
 import TopBar from './components/TopBar';
@@ -22,7 +22,7 @@ import {
   triggerPwaInstall
 } from './utils/pwa';
 import { saveAutoProject, loadAutoProject, clearAutoProject } from './utils/autoSave';
-import { dataUrlToBlobUrl, showToast, subscribeToast } from './utils/mediaCache';
+import { dataUrlToBlobUrl, revokeUnusedBlobUrls, showToast, subscribeToast } from './utils/mediaCache';
 import {
   deleteProjectDraft,
   getAllDrafts,
@@ -50,6 +50,7 @@ const NotificationsModal = lazy(() => import('./components/NotificationsModal'))
 
 const USER_SHAPES_KEY = 'adnans_user_custom_shapes_v1';
 const LAST_SEEN_NOTIF_KEY = 'adnans_last_seen_notif_v1';
+const OFFLINE_MSG = 'অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন';
 const uid = () => Math.random().toString(36).slice(2, 9);
 
 const TEXT_STYLE_KEYS = [
@@ -135,6 +136,17 @@ const hydrateProjectForLiveState = (bg, lys = []) => {
   return { bg: nextBg, layers: nextLayers };
 };
 
+const collectBlobUrlsFromSnap = (set, bg, lys) => {
+  if (bg?.imageSrc && String(bg.imageSrc).startsWith('blob:')) set.add(bg.imageSrc);
+  if (bg?.rawImageSrc && String(bg.rawImageSrc).startsWith('blob:')) set.add(bg.rawImageSrc);
+  for (const l of lys || []) {
+    if (l.src && String(l.src).startsWith('blob:')) set.add(l.src);
+    if (l.rawSrc && String(l.rawSrc).startsWith('blob:')) set.add(l.rawSrc);
+    if (l.textureSrc && String(l.textureSrc).startsWith('blob:')) set.add(l.textureSrc);
+    if (l.maskImageSrc && String(l.maskImageSrc).startsWith('blob:')) set.add(l.maskImageSrc);
+  }
+};
+
 const INITIAL_BG = {
   id: 'default-bg',
   transparent: false,
@@ -179,6 +191,28 @@ function ModalLoadingFallback() {
       </div>
     </div>
   );
+}
+
+class OnlineModalBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    this.props.onFail?.();
+  }
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
 }
 
 export default function App() {
@@ -277,14 +311,18 @@ export default function App() {
   const pendingHistoryRef = useRef(false);
   const historyTimerRef = useRef(null);
   const latestStateRef = useRef({ bgConfig: INITIAL_BG, layers: INITIAL_LAYERS, canvasSize: DEFAULT_CANVAS_SIZE });
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const futureRef = useRef(future);
+  futureRef.current = future;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const authInitRef = useRef(false);
   const externalLaunchHandledRef = useRef(false);
   const executeImportAdpRef = useRef(null);
 
-  const overlayPushedRef = useRef(false);
-  const closingByBackRef = useRef(false);
+  const pushedDepthRef = useRef(0);
+  const ignorePopCountRef = useRef(0);
 
   const selectedLayer = layers.find((l) => l.id === selectedId) || null;
   const ratio = (canvasSize.width || 1080) / (canvasSize.height || 1080);
@@ -395,6 +433,7 @@ export default function App() {
 
   useEffect(() => {
     if ((!communityOpen && !quotesOpen && !notifsOpen) || authInitRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     authInitRef.current = true;
     import('./online/firebaseClient')
       .then(({ subscribeAuth }) => subscribeAuth(setOnlineUser))
@@ -484,37 +523,50 @@ export default function App() {
     }
   }, [notifsOpen, notifications]);
 
-  const hasAnyOverlay = Boolean(
-    notifsOpen ||
-    editModal ||
-    exportModal ||
-    watermarkModalOpen ||
-    layerEraserTarget ||
-    layerCropSrc ||
-    cropModalOpen ||
-    draftsModalOpen ||
-    fullscreenView ||
-    communityOpen ||
-    quotesOpen ||
-    layersModal ||
-    shapeBuilderOpen ||
-    drawMode ||
-    zoomMode
-  );
+  const installModalVisible = bootSplash === 'gone' && installPopupOpen && !recoveryData;
+
+  const overlayDepth =
+    (installModalVisible ? 1 : 0) +
+    (notifsOpen ? 1 : 0) +
+    (communityOpen ? 1 : 0) +
+    (quotesOpen ? 1 : 0) +
+    (adpNameModal ? 1 : 0) +
+    (confirmDialog ? 1 : 0) +
+    (confirmDraftSwitch ? 1 : 0) +
+    (draftNameModal ? 1 : 0) +
+    (confirmThemeSwitch ? 1 : 0) +
+    (editModal ? 1 : 0) +
+    (exportModal ? 1 : 0) +
+    (watermarkModalOpen ? 1 : 0) +
+    (layerEraserTarget ? 1 : 0) +
+    (layerCropSrc ? 1 : 0) +
+    (cropModalOpen ? 1 : 0) +
+    (draftsModalOpen ? 1 : 0) +
+    (fullscreenView ? 1 : 0) +
+    (layersModal ? 1 : 0) +
+    (shapeBuilderOpen ? 1 : 0) +
+    (drawMode ? 1 : 0) +
+    (zoomMode ? 1 : 0);
 
   const backActionsRef = useRef({});
   backActionsRef.current = {
+    installModalVisible, setInstallPopupOpen,
     notifsOpen, setNotifsOpen,
+    communityOpen, setCommunityOpen,
+    quotesOpen, setQuotesOpen,
+    adpNameModal, setAdpNameModal,
+    confirmDialog, setConfirmDialog,
+    confirmDraftSwitch, setConfirmDraftSwitch,
+    draftNameModal, setDraftNameModal, savingDraft,
+    confirmThemeSwitch, setConfirmThemeSwitch,
     editModal, setEditModal,
-    exportModal, setExportModal,
+    exportModal, setExportModal, exporting,
     watermarkModalOpen, setWatermarkModalOpen,
     layerEraserTarget, setLayerEraserTarget,
     layerCropSrc, setLayerCropSrc,
     cropModalOpen, setCropModalOpen,
     draftsModalOpen, setDraftsModalOpen,
     fullscreenView, setFullscreenView,
-    communityOpen, setCommunityOpen,
-    quotesOpen, setQuotesOpen,
     layersModal, setLayersModal,
     shapeBuilderOpen, setShapeBuilderOpen,
     drawMode, setDrawMode,
@@ -522,44 +574,62 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (hasAnyOverlay) {
-      if (!overlayPushedRef.current) {
-        overlayPushedRef.current = true;
-        try { window.history.pushState({ adnanOverlay: true }, ''); } catch {}
+    const pushed = pushedDepthRef.current;
+    if (overlayDepth > pushed) {
+      const addCount = overlayDepth - pushed;
+      pushedDepthRef.current = overlayDepth;
+      for (let i = 0; i < addCount; i++) {
+        try { window.history.pushState({ adnanOverlay: true, d: pushed + i + 1 }, ''); } catch {}
       }
-    } else if (overlayPushedRef.current) {
-      overlayPushedRef.current = false;
-      if (!closingByBackRef.current) {
-        try { window.history.back(); } catch {}
-      }
-      closingByBackRef.current = false;
+    } else if (overlayDepth < pushed) {
+      const dropCount = pushed - overlayDepth;
+      pushedDepthRef.current = overlayDepth;
+      ignorePopCountRef.current += 1;
+      try { window.history.go(-dropCount); } catch {}
     }
-  }, [hasAnyOverlay]);
+  }, [overlayDepth]);
 
   useEffect(() => {
     const onPopState = () => {
+      if (ignorePopCountRef.current > 0) {
+        ignorePopCountRef.current -= 1;
+        return;
+      }
+
       const a = backActionsRef.current;
       const closeTop = () => {
+        if (a.installModalVisible) { markInstallPopupDismissed(); a.setInstallPopupOpen(false); return true; }
         if (a.notifsOpen) { a.setNotifsOpen(false); return true; }
+        if (a.communityOpen) { a.setCommunityOpen(false); return true; }
+        if (a.quotesOpen) { a.setQuotesOpen(false); return true; }
+        if (a.adpNameModal) { a.adpNameModal.resolve?.(false); a.setAdpNameModal(null); return true; }
+        if (a.confirmDialog) { a.confirmDialog.onCancel?.(); a.setConfirmDialog(null); return true; }
+        if (a.confirmDraftSwitch) { a.setConfirmDraftSwitch(null); return true; }
+        if (a.draftNameModal) {
+          if (!a.savingDraft) {
+            pendingAfterDraftRef.current = null;
+            a.setDraftNameModal(false);
+          }
+          return true;
+        }
+        if (a.confirmThemeSwitch) { a.setConfirmThemeSwitch(null); return true; }
         if (a.editModal) { a.setEditModal(false); return true; }
-        if (a.exportModal) { a.setExportModal(false); return true; }
+        if (a.exportModal) { if (!a.exporting) a.setExportModal(false); return true; }
         if (a.watermarkModalOpen) { a.setWatermarkModalOpen(false); return true; }
         if (a.layerEraserTarget) { a.setLayerEraserTarget(null); return true; }
         if (a.layerCropSrc) { a.setLayerCropSrc(null); return true; }
         if (a.cropModalOpen) { a.setCropModalOpen(false); return true; }
         if (a.draftsModalOpen) { a.setDraftsModalOpen(false); return true; }
         if (a.fullscreenView) { a.setFullscreenView(false); return true; }
-        if (a.communityOpen) { a.setCommunityOpen(false); return true; }
-        if (a.quotesOpen) { a.setQuotesOpen(false); return true; }
         if (a.layersModal) { a.setLayersModal(false); return true; }
         if (a.shapeBuilderOpen) { a.setZoomMode(false); a.setShapeBuilderOpen(false); return true; }
         if (a.drawMode) { a.setDrawMode(false); return true; }
         if (a.zoomMode) { a.setZoomMode(false); return true; }
         return false;
       };
+
       if (closeTop()) {
-        closingByBackRef.current = true;
-        overlayPushedRef.current = false;
+        pushedDepthRef.current = Math.max(0, pushedDepthRef.current - 1);
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -633,6 +703,23 @@ export default function App() {
   }, [bgConfig, layers, canvasSize, autoSaveEnabled]);
 
   useEffect(() => {
+    const gcTimer = setTimeout(() => {
+      const activeUrls = new Set();
+      collectBlobUrlsFromSnap(activeUrls, bgConfig, layers);
+      collectBlobUrlsFromSnap(activeUrls, committedRef.current?.bgConfig, committedRef.current?.layers);
+      for (const snap of historyRef.current) collectBlobUrlsFromSnap(activeUrls, snap.bgConfig, snap.layers);
+      for (const snap of futureRef.current) collectBlobUrlsFromSnap(activeUrls, snap.bgConfig, snap.layers);
+      if (watermark?.imageSrc && String(watermark.imageSrc).startsWith('blob:')) activeUrls.add(watermark.imageSrc);
+      if (recoveryData) collectBlobUrlsFromSnap(activeUrls, recoveryData.bgConfig, recoveryData.layers);
+      if (layerCropSrc?.src && String(layerCropSrc.src).startsWith('blob:')) activeUrls.add(layerCropSrc.src);
+      if (layerEraserTarget?.src && String(layerEraserTarget.src).startsWith('blob:')) activeUrls.add(layerEraserTarget.src);
+      if (layerEraserTarget?.rawSrc && String(layerEraserTarget.rawSrc).startsWith('blob:')) activeUrls.add(layerEraserTarget.rawSrc);
+      revokeUnusedBlobUrls(activeUrls);
+    }, 1200);
+    return () => clearTimeout(gcTimer);
+  }, [bgConfig, layers, history, future, watermark, recoveryData, layerCropSrc, layerEraserTarget]);
+
+  useEffect(() => {
     if (!autoSaveReady || !autoSaveEnabled) return;
     const timer = setTimeout(() => saveAutoProject(bgConfig, layers, canvasSize), 450);
     return () => clearTimeout(timer);
@@ -654,7 +741,14 @@ export default function App() {
   }, [autoSaveReady, autoSaveEnabled]);
 
   const handleTabChange = useCallback((nextTab) => {
-    if (nextTab === 4) { setCommunityOpen(true); return; }
+    if (nextTab === 4) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast(OFFLINE_MSG, 'info');
+        return;
+      }
+      setCommunityOpen(true);
+      return;
+    }
     setActiveTab(nextTab);
     const curLayers = latestStateRef.current.layers;
     const curSel = curLayers.find((l) => l.id === selectedIdRef.current) || null;
@@ -858,30 +952,28 @@ export default function App() {
       setLayers(target.layers); setBgConfig(target.bgConfig); setCanvasSize(target.canvasSize); setHasPendingHistory(false);
       return;
     }
-    setHistory((prev) => {
-      if (!prev.length) return prev;
-      const last = cloneSnap(prev[prev.length - 1].bgConfig, prev[prev.length - 1].layers, prev[prev.length - 1].canvasSize);
-      skipHistoryRef.current = true; pendingHistoryRef.current = false;
-      committedRef.current = last;
-      setFuture((f) => [...f.slice(-30), currentSnap]);
-      setLayers(last.layers); setBgConfig(last.bgConfig); setCanvasSize(last.canvasSize); setHasPendingHistory(false);
-      return prev.slice(0, -1);
-    });
+    const prevHist = historyRef.current;
+    if (!prevHist.length) return;
+    const last = cloneSnap(prevHist[prevHist.length - 1].bgConfig, prevHist[prevHist.length - 1].layers, prevHist[prevHist.length - 1].canvasSize);
+    skipHistoryRef.current = true; pendingHistoryRef.current = false;
+    committedRef.current = last;
+    setHistory(prevHist.slice(0, -1));
+    setFuture((f) => [...f.slice(-30), currentSnap]);
+    setLayers(last.layers); setBgConfig(last.bgConfig); setCanvasSize(last.canvasSize); setHasPendingHistory(false);
   }, []);
 
   const handleRedo = useCallback(() => {
     clearTimeout(historyTimerRef.current);
+    const prevFuture = futureRef.current;
+    if (!prevFuture.length) return;
     const st = latestStateRef.current;
     const currentSnap = cloneSnap(st.bgConfig, st.layers, st.canvasSize);
-    setFuture((prev) => {
-      if (!prev.length) return prev;
-      const next = cloneSnap(prev[prev.length - 1].bgConfig, prev[prev.length - 1].layers, prev[prev.length - 1].canvasSize);
-      skipHistoryRef.current = true; pendingHistoryRef.current = false;
-      committedRef.current = next;
-      setHistory((h) => [...h.slice(-30), currentSnap]);
-      setLayers(next.layers); setBgConfig(next.bgConfig); setCanvasSize(next.canvasSize); setHasPendingHistory(false);
-      return prev.slice(0, -1);
-    });
+    const next = cloneSnap(prevFuture[prevFuture.length - 1].bgConfig, prevFuture[prevFuture.length - 1].layers, prevFuture[prevFuture.length - 1].canvasSize);
+    skipHistoryRef.current = true; pendingHistoryRef.current = false;
+    committedRef.current = next;
+    setFuture(prevFuture.slice(0, -1));
+    setHistory((h) => [...h.slice(-30), currentSnap]);
+    setLayers(next.layers); setBgConfig(next.bgConfig); setCanvasSize(next.canvasSize); setHasPendingHistory(false);
   }, []);
 
   const handleCopyLayer = (id) => {
@@ -1221,7 +1313,7 @@ export default function App() {
   const handleManualOfflineSync = useCallback(async () => {
     const res = await triggerManualOfflineSync();
     if (!res.ok) {
-      if (res.reason === 'offline') showToast('Connect to internet first to sync', 'error');
+      if (res.reason === 'offline') showToast('অফলাইন ক্যাশ আপডেট করতে Wi-Fi বা মোবাইল ডাটা চালু করুন', 'error');
       else showToast('Offline sync unavailable right now', 'info');
       return;
     }
@@ -1315,8 +1407,18 @@ export default function App() {
   const handleStartDrawingMode = useCallback(() => { setZoomMode(false); setGroupIds([]); setDrawMode(true); }, []);
   const handleCancelDrawingMode = useCallback(() => setDrawMode(false), []);
   const handleClickGallery = useCallback(() => galleryInputRef.current?.click(), []);
-  const handleOpenQuotesModal = useCallback(() => setQuotesOpen(true), []);
+  const handleOpenQuotesModal = useCallback(() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast(OFFLINE_MSG, 'info');
+      return;
+    }
+    setQuotesOpen(true);
+  }, []);
   const handleOpenNotifications = useCallback(() => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast(OFFLINE_MSG, 'info');
+      return;
+    }
     setNotifsOpen(true);
     refreshNotifications(true, false);
   }, [refreshNotifications]);
@@ -1330,6 +1432,13 @@ export default function App() {
   const handleToggleLayersDrawer = useCallback(() => setLayersModal(true), []);
   const handleExitGroupMove = useCallback(() => setGroupIds([]), []);
   const handleEditFromTop = useCallback(() => handleOpenEdit(), [handleOpenEdit]);
+
+  const handleOnlineModalLoadFail = useCallback(() => {
+    setNotifsOpen(false);
+    setCommunityOpen(false);
+    setQuotesOpen(false);
+    showToast(OFFLINE_MSG, 'error');
+  }, []);
 
   return (
     <div className="app-container">
@@ -1471,19 +1580,6 @@ export default function App() {
       )}
 
       <Suspense fallback={<ModalLoadingFallback />}>
-        {notifsOpen && (
-          <NotificationsModal
-            open={notifsOpen}
-            onClose={() => setNotifsOpen(false)}
-            user={onlineUser}
-            notifications={notifications}
-            loading={notifsLoading}
-            swUpdateAvailable={swUpdateAvailable}
-            onRefresh={() => { checkLiveVersionUpdate(); refreshNotifications(true, false); }}
-            onPublishNotification={handlePublishNotification}
-            onDeleteNotification={handleDeleteNotification}
-          />
-        )}
         {draftsModalOpen && (
           <DraftsModal open={draftsModalOpen} drafts={drafts} onClose={() => setDraftsModalOpen(false)} onSaveCurrent={handleOpenSaveDraft} onOpenDraft={handleRequestOpenDraft} onDeleteDraft={handleDeleteDraft} />
         )}
@@ -1566,13 +1662,31 @@ export default function App() {
             onMultiToggleVisible={handleMultiToggleVisible}
           />
         )}
-        {communityOpen && (
-          <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} user={onlineUser} userCustomShapes={userCustomShapes} onExportCurrentThemeBlob={handleExportCurrentThemeBlob} onImportCommunityAsset={handleImportCommunityAsset} />
-        )}
-        {quotesOpen && (
-          <QuotesModal open={quotesOpen} onClose={() => setQuotesOpen(false)} user={onlineUser} onUseQuote={handleUseCommunityQuote} />
-        )}
       </Suspense>
+
+      <OnlineModalBoundary resetKey={`${notifsOpen}-${communityOpen}-${quotesOpen}`} onFail={handleOnlineModalLoadFail}>
+        <Suspense fallback={<ModalLoadingFallback />}>
+          {notifsOpen && (
+            <NotificationsModal
+              open={notifsOpen}
+              onClose={() => setNotifsOpen(false)}
+              user={onlineUser}
+              notifications={notifications}
+              loading={notifsLoading}
+              swUpdateAvailable={swUpdateAvailable}
+              onRefresh={() => { checkLiveVersionUpdate(); refreshNotifications(true, false); }}
+              onPublishNotification={handlePublishNotification}
+              onDeleteNotification={handleDeleteNotification}
+            />
+          )}
+          {communityOpen && (
+            <CommunityModal open={communityOpen} onClose={() => setCommunityOpen(false)} user={onlineUser} userCustomShapes={userCustomShapes} onExportCurrentThemeBlob={handleExportCurrentThemeBlob} onImportCommunityAsset={handleImportCommunityAsset} />
+          )}
+          {quotesOpen && (
+            <QuotesModal open={quotesOpen} onClose={() => setQuotesOpen(false)} user={onlineUser} onUseQuote={handleUseCommunityQuote} />
+          )}
+        </Suspense>
+      </OnlineModalBoundary>
 
       {draftNameModal && (
         <div className="modal-backdrop" style={{ zIndex: 225 }} onClick={() => { if (!savingDraft) { pendingAfterDraftRef.current = null; setDraftNameModal(false); } }}>
@@ -1708,7 +1822,7 @@ export default function App() {
         </div>
       )}
 
-      {bootSplash === 'gone' && installPopupOpen && !recoveryData && (
+      {installModalVisible && (
         <div className="modal-backdrop" style={{ zIndex: 260 }} onClick={() => { markInstallPopupDismissed(); setInstallPopupOpen(false); }}>
           <div className="install-card" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>

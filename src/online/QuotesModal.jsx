@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft, Check, Copy, Edit3, Heart, LogIn, LogOut, Plus,
-  RefreshCw, Share2, Trash2, User
+  RefreshCw, Share2, Trash2, User, WifiOff
 } from 'lucide-react';
 import { isFirebaseReady } from './firebaseConfig';
 import {
@@ -40,6 +40,9 @@ export default function QuotesModal({
   const [allQuotes, setAllQuotes] = useState(() => getCachedCommunityQuotes());
   const [loading, setLoading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false
+  );
 
   const [composeOpen, setComposeOpen] = useState(false);
   const [postCat, setPostCat] = useState('diary');
@@ -56,6 +59,16 @@ export default function QuotesModal({
   const isAdmin = isOwnerUser(user);
 
   useEffect(() => {
+    const syncNet = () => setIsOnline(navigator.onLine !== false);
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+    };
+  }, []);
+
+  useEffect(() => {
     const closeMenu = (e) => {
       if (profileWrapRef.current && !profileWrapRef.current.contains(e.target)) {
         setMenuOpen(false);
@@ -65,8 +78,17 @@ export default function QuotesModal({
     return () => document.removeEventListener('pointerdown', closeMenu);
   }, []);
 
+  const requireInternet = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsOnline(false);
+      showToast('অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন', 'info');
+      return false;
+    }
+    return true;
+  };
+
   const loadQuotes = async (force = false) => {
-    if (!configured) return;
+    if (!configured || !requireInternet()) return;
     if (!allQuotes.length) setLoading(true);
     try {
       const list = await fetchCommunityQuotes(force);
@@ -79,7 +101,7 @@ export default function QuotesModal({
   };
 
   useEffect(() => {
-    if (open && configured) {
+    if (open && configured && navigator.onLine !== false) {
       loadQuotes(false);
     }
     if (!open) {
@@ -100,6 +122,7 @@ export default function QuotesModal({
 
   const handleAuthClick = async () => {
     setMenuOpen(false);
+    if (!requireInternet()) return;
     if (!configured) {
       showToast('Add Firebase config first', 'error');
       return;
@@ -121,6 +144,7 @@ export default function QuotesModal({
 
   const handlePlusClick = () => {
     setMenuOpen(false);
+    if (!requireInternet()) return;
     if (!user) {
       showToast('Sign in to post quotes', 'info');
       setMenuOpen(true);
@@ -130,6 +154,7 @@ export default function QuotesModal({
   };
 
   const handlePostQuote = async () => {
+    if (!requireInternet()) return;
     if (!user) {
       showToast('Sign in to post quotes', 'info');
       return;
@@ -168,6 +193,7 @@ export default function QuotesModal({
   };
 
   const handleSaveEdit = async (q) => {
+    if (!requireInternet()) return;
     const clean = editText.trim();
     if (!clean) {
       showToast('Quote cannot be empty', 'error');
@@ -192,6 +218,7 @@ export default function QuotesModal({
   };
 
   const handleLike = async (q) => {
+    if (!requireInternet()) return;
     if (!user) {
       showToast('Sign in to like quotes', 'info');
       return;
@@ -239,6 +266,7 @@ export default function QuotesModal({
   };
 
   const handleDelete = async (q) => {
+    if (!requireInternet()) return;
     try {
       await deleteCommunityQuote(q.id);
       setAllQuotes((prev) => prev.filter((x) => x.id !== q.id));
@@ -363,6 +391,28 @@ export default function QuotesModal({
       </div>
 
       <div className="onl-body">
+        {!isOnline && (
+          <div
+            style={{
+              background: 'rgba(244, 63, 94, 0.14)',
+              border: '1px solid rgba(251, 113, 133, 0.45)',
+              color: '#fecdd3',
+              borderRadius: 12,
+              padding: '9px 11px',
+              fontSize: 11.5,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              maxWidth: 460,
+              margin: '0 auto 12px'
+            }}
+          >
+            <WifiOff size={15} color="#fb7185" style={{ flexShrink: 0 }} />
+            <span>ইন্টারনেট সংযোগ নেই — অনলাইনের এই ফিচারটি ব্যবহার করতে Wi-Fi বা মোবাইল ডাটা চালু করুন।</span>
+          </div>
+        )}
+
         {!configured && (
           <div className="onl-empty">
             Firebase is not configured yet in src/online/firebaseConfig.js.
@@ -419,7 +469,9 @@ export default function QuotesModal({
         )}
 
         {configured && !loading && filteredQuotes.length === 0 && (
-          <div className="onl-empty">No quotes found in this category.</div>
+          <div className="onl-empty">
+            {!isOnline ? 'Wi-Fi বা মোবাইল ডাটা চালু করে Refresh করুন।' : 'No quotes found in this category.'}
+          </div>
         )}
 
         {configured && filteredQuotes.length > 0 && (

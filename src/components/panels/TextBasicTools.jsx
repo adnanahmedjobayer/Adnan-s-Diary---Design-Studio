@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { getLibraryFonts } from '../../library/fonts/loadFonts';
 import { deleteUserAsset, getUserAssets, saveUserFont } from '../../utils/userLibrary';
-import { showToast } from '../../utils/mediaCache';
+import { dataUrlToBlobUrl, showToast } from '../../utils/mediaCache';
 import StepperSlider from './StepperSlider';
 import ColorPickerStrip from '../../color/ColorPickerStrip';
 
@@ -150,7 +150,7 @@ export default function TextBasicTools({ tool, layer, updateLayer, onRequestDele
       const f = e.target.files?.[0];
       if (!f) return;
       const r = new FileReader();
-      r.onload = () => patch({ textureSrc: r.result });
+      r.onload = () => patch({ textureSrc: dataUrlToBlobUrl(r.result) });
       r.readAsDataURL(f);
       e.target.value = '';
     };
